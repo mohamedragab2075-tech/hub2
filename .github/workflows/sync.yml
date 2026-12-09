@@ -1,0 +1,34 @@
+name: sync-from-hub
+on:
+  schedule:
+    - cron: "*/30 * * * *"
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: sync
+  cancel-in-progress: false
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Pull the live hub files
+        run: |
+          set -e
+          base="https://mohamedragab2075-tech.github.io/attendance-pages/hub"
+          for f in index.html app.js style.css config.js; do
+            curl -fsSL --retry 3 "$base/$f?z=$(date +%s)" -o "$f.tmp"
+            mv "$f.tmp" "$f"
+          done
+      - name: Commit when something changed
+        run: |
+          git config user.name "hub2-sync"
+          git config user.email "actions@users.noreply.github.com"
+          git add index.html app.js style.css config.js
+          if git diff --cached --quiet; then
+            echo "no changes"
+          else
+            git commit -m "sync from hub $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+            git push
+          fi
