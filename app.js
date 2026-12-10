@@ -14,8 +14,8 @@ const latVer = (v) => String(v == null ? '' : v).replace(/[٠-٩]+(?:[٫.][٠-٩
   (m) => m.replace(/٫/g, '.').replace(/[٠-٩]/g, (c) => String(AR.indexOf(c))));
 const MONTHS = ['يناير', 'فبراير', 'مارس', 'أبريل', 'مايو', 'يونيو', 'يوليو', 'أغسطس', 'سبتمبر', 'أكتوبر', 'نوفمبر', 'ديسمبر'];
 // وقت النشر: بيتكتب وقت الرفع على GitHub Pages، مش وقت فتح الصفحة.
-const BUILD_STAMP = '١٠ ديسمبر، ٢:٣٣ ص';
-const BUILD_STAMP_LONG = 'آخر تحديث للصفحة الساعة ٢ و٣٣ دقايق صباحًا (١٠ ديسمبر)';
+const BUILD_STAMP = '١٠ ديسمبر، ٤:٤١ ص';
+const BUILD_STAMP_LONG = 'آخر تحديث للصفحة الساعة ٤ و٤١ دقايق صباحًا (١٠ ديسمبر)';
 
 function stampNow() {
   return BUILD_STAMP_LONG;
@@ -263,11 +263,11 @@ function isThisDevice(ua, seen) {
 }
 
 /* ============ الحالة ============ */
-const HUB_VER = 'V.88';
+const HUB_VER = 'V.100';
 
 const D = {
   programs: [], files: [], history: [], clients: [], secrets: [],
-  channels: [], stats: [], videos: [], projects: [], sites: [], meta: {}, changelog: [],
+  channels: [], stats: [], videos: [], projects: [], pe: [], sites: [], meta: {}, changelog: [],
 };
 let session = null;
 let LAST_PATH = '';
@@ -276,14 +276,19 @@ const bySort = (a, b) => (a.sort || 0) - (b.sort || 0);
 const groupBy = (arr, key) => arr.reduce((m, x) => ((m[x[key]] = m[x[key]] || []).push(x), m), {});
 
 async function loadAll() {
+  LOADING = true;
   const map = [
     ['hub_programs', 'programs'], ['hub_program_files', 'files'], ['hub_program_history', 'history'],
     ['hub_clients', 'clients'], ['hub_client_secrets', 'secrets'], ['hub_channels', 'channels'],
-    ['hub_channel_stats', 'stats'], ['hub_videos', 'videos'], ['hub_projects', 'projects'],
+    ['hub_channel_stats', 'stats'], ['hub_videos', 'videos'], ['hub_projects', 'projects'], ['hub_page_elements', 'pe'],
   ];
   for (const [table, key] of map) {
     const { data, error } = await sb.from(table).select('*');
-    if (error) throw new Error(`${table}: ${error.message}`);
+    if (error) {
+      // جدول ملفات/عناصر الصفحة لو لسه مش موجود، الصفحة تشتغل من غيره بدل ما تقع
+      if (table === 'hub_page_elements') { D[key] = []; continue; }
+      throw new Error(`${table}: ${error.message}`);
+    }
     D[key] = (data || []).sort(bySort);
   }
   try {
@@ -300,6 +305,8 @@ async function loadAll() {
   if (meta.error) throw new Error(`hub_meta: ${meta.error.message}`);
   D.meta = {};
   (meta.data || []).forEach((r) => { D.meta[r.key] = r.value; });
+  LOADED = true;
+  LOADING = false;
 }
 
 const programsById = () => Object.fromEntries(D.programs.map((p) => [p.id, p]));
@@ -321,7 +328,7 @@ function header() {
 }
 
 function shell(inner) {
-  return `${header()}<main class="wrap">${inner}<p class="stamp">${esc(stampNow())}</p>${footer()}</main>`;
+  return `${header()}<main class="wrap">${editBar()}${inner}<p class="stamp">${esc(stampNow())} · ${esc(HUB_VER)}</p>${footer()}</main>`;
 }
 
 function footer() {
@@ -377,9 +384,11 @@ function render() {
     else if (p[0] === 'log') html = viewLog();
     else if (p[0] === 'sites') html = viewSites();
     else if (p[0] === 'media') html = viewMedia();
+    else if (p[0] === 'projects' && p[1] === 'g' && p.length === 3) html = viewProjectGroup(p[2]);
     else if (p[0] === 'projects' && p.length === 1) html = viewProjects();
     else if (p[0] === 'projects' && p.length === 2) html = viewProject(p[1]);
     else if (p[0] === 'passwords') html = viewPasswords();
+    else if (p[0] === 'page-edit') html = viewPageEdit();
     else html = `<div class="empty">الصفحة مش موجودة</div>${backBtn('#/', 'الرئيسية')}`;
   } catch (e) {
     html = `<div class="err">حصلت مشكلة في العرض — جرّب تحديث الصفحة، ولو كرر ابعتلي.</div>`;
@@ -423,6 +432,37 @@ function bind() {
       catch { el.textContent = 'مش متاح'; }
     };
   });
+  document.querySelectorAll('[data-pedo]').forEach((b) => {
+    b.onclick = async (e) => {
+      e.preventDefault(); e.stopPropagation();
+      const kind = b.getAttribute('data-pekind');
+      const ref = b.getAttribute('data-pe');
+      const act = b.getAttribute('data-pedo');
+      const grp = b.closest('[data-pegroup]');
+      const refs = grp ? [...grp.querySelectorAll('[data-peitem]')].map((el) => el.getAttribute('data-peitem')) : [ref];
+      b.disabled = true;
+      try {
+        if (act === 'hide') await peSet(kind, ref, { hidden: !peHidden(kind, ref) });
+        else if (act === 'remove') {
+          if (!window.confirm('هيتشال من الصفحة بس، والأصل مش بيتمسح. تقدر ترجعه من «اللي شلته». تكمل؟')) { b.disabled = false; return; }
+          await peSet(kind, ref, { removed: true });
+        } else if (act === 'up' || act === 'down') await peMove(kind, refs, ref, act === 'up' ? -1 : 1);
+        await loadAll(); render();
+      } catch (err) { b.disabled = false; }
+    };
+  });
+  document.querySelectorAll('[data-perestore]').forEach((b) => {
+    b.onclick = async () => {
+      const kind = b.getAttribute('data-perestore-kind');
+      const ref = b.getAttribute('data-perestore');
+      b.disabled = true;
+      try { await peSet(kind, ref, { removed: false, hidden: false }); await loadAll(); render(); } catch (err) { b.disabled = false; }
+    };
+  });
+  const eOn = document.getElementById('edit-on');
+  if (eOn) eOn.onclick = () => { EDIT.on = true; render(); };
+  const eOff = document.getElementById('edit-off');
+  if (eOff) eOff.onclick = () => { EDIT.on = false; render(); };
   const devBox = document.getElementById('dev-box');
   if (devBox) { const pp = parse(); if (pp.length === 5) loadDevices(devBox, pp[1], pp[3]); }
   const accBox = document.getElementById('acc-box');
@@ -451,7 +491,7 @@ function renderLogin(msg) {
     <div id="login-msg"></div>
     <div class="or">أو</div>
     <div class="soon">🔒 الدخول بجوجل هيتفعّل قريب</div>
-    <p class="stamp">${esc(stampNow())}</p>
+    <p class="stamp">${esc(stampNow())} · ${esc(HUB_VER)}</p>
     ${footer()}
   </div>`;
 
@@ -593,20 +633,102 @@ function viewServers() {
   <button class="btn btn-sm" id="srvrefresh">أعد الفحص</button>`;
 }
 
+/* ============ تعديل الصفحة: إخفاء / شيل من الصفحة / ترتيب ============
+   كل عنصر على الصفحة (مربع، مشروع، ملف، قسم) ليه صف في hub_page_elements.
+   الشيل = removed، الأصل مش بيتمسح. الإخفاء = hidden. الترتيب = sort. */
+const EDIT = { on: false };
+let LOADED = false;   // أول تحميل خلص
+let LOADING = false;  // تحميل شغال دلوقتي — الأرقام تبقى «…» لحد ما يخلص   // لما يخلص أول تحميل، الأرقام تظهر؛ قبل كده «…» مش صفر
+const peAll = () => (D.pe || []);
+const peRow = (kind, ref) => peAll().find((r) => r.kind === kind && r.ref_id === ref);
+const peHidden = (kind, ref) => !!(peRow(kind, ref) || {}).hidden;
+const peGone = (kind, ref) => !!(peRow(kind, ref) || {}).removed;
+function peVisible(kind, refs) {
+  const rows = refs.map((r, i) => ({ r, i, s: ((peRow(kind, r) || {}).sort ?? (i + 1) * 10) }));
+  return rows.sort((a, b) => (a.s - b.s) || (a.i - b.i))
+    .filter((x) => (EDIT.on ? !peGone(kind, x.r) : (!peGone(kind, x.r) && !peHidden(kind, x.r))))
+    .map((x) => x.r);
+}
+async function peSet(kind, ref, patch) {
+  await sb.from('hub_page_elements').upsert({ id: kind + ':' + ref, kind, ref_id: ref, ...patch }, { onConflict: 'id' });
+}
+async function peMove(kind, refs, ref, dir) {
+  const i = refs.indexOf(ref);
+  const j = dir < 0 ? i - 1 : i + 1;
+  if (i < 0 || j < 0 || j >= refs.length) return;
+  const arr = refs.slice();
+  const t = arr[i]; arr[i] = arr[j]; arr[j] = t;
+  await sb.from('hub_page_elements').upsert(arr.map((r, k) => ({ id: kind + ':' + r, kind, ref_id: r, sort: (k + 1) * 10 })), { onConflict: 'id' });
+}
+function peCtl(kind, ref) {
+  if (!EDIT.on) return '';
+  const h = peHidden(kind, ref);
+  const st = 'padding:6px 9px;font-size:11.5px;border-radius:8px;border:1px solid #d9d3c6;background:#fff;font-family:inherit';
+  const at = `data-pe="${esc(ref)}" data-pekind="${esc(kind)}"`;
+  return `<div style="display:flex;gap:5px;flex-wrap:wrap;margin:6px 0 10px">
+    <button class="copybtn" type="button" data-pedo="hide" ${at} style="${st}">${h ? '👁 رجّعه ظاهر' : '👁 إخفاء'}</button>
+    <button class="copybtn" type="button" data-pedo="remove" ${at} style="${st}">🗑 شيل من الصفحة</button>
+    <button class="copybtn" type="button" data-pedo="up" ${at} style="${st}">↑</button>
+    <button class="copybtn" type="button" data-pedo="down" ${at} style="${st}">↓</button>
+  </div>`;
+}
+function blockRef(b, i) {
+  const t = String((b && (b.heading || b.kind)) || 'b').trim().replace(/\s+/g, '-').replace(/[^\u0600-\u06FF\w-]/g, '').slice(0, 40);
+  return (t || 'b') + '-' + i;
+}
+function editBar() {
+  if (!session) return '';
+  const gone = peAll().filter((r) => r.removed).length;
+  if (!EDIT.on) {
+    return `<div style="margin:10px 0 2px"><button class="btn btn-sm" id="edit-on" type="button" style="width:auto;padding:8px 18px">✏️ تعديل الصفحة</button></div>`;
+  }
+  return `<div style="border:1px dashed #d9d3c6;border-radius:12px;padding:10px 12px;margin:10px 0 6px;background:#fffdf7">
+    <b>وضع التعديل شغال.</b> كل عنصر جنبه إخفاء / شيل / ↑↓. «شيل» بيشيله من الصفحة بس، والأصل مش بيتمسح.
+    <div style="display:flex;gap:8px;margin-top:8px;flex-wrap:wrap">
+      <button class="btn btn-sm" id="edit-off" type="button" style="width:auto;padding:8px 18px">خلصت</button>
+      <a class="btn btn-sm" href="#/page-edit" style="width:auto;padding:8px 18px;text-decoration:none;display:inline-block">اللي شلته (${ar(gone)})</a>
+    </div></div>`;
+}
+function viewPageEdit() {
+  const rows = peAll().filter((r) => r.removed || r.hidden);
+  const label = { tile: 'مربع في الرئيسية', project: 'مشروع', file: 'ملف جوه مشروع', block: 'قسم جوه مشروع' };
+  const nm = (r) => r.title || r.ref_id;
+  return `${backBtn('#/', 'الرئيسية')}
+  <h1>🗂️ اللي شلته أو خفيته</h1>
+  <p class="sub">${rows.length ? `${ar(rows.length)} عنصر — تقدر ترجّع أي واحد فيهم في أي وقت. الأصل مش بيتمسح.` : 'مفيش حاجة مشالة ولا مخفية'}</p>
+  <div class="rows">${rows.map((r) => `<div class="row">
+    <div class="row-h"><span class="dot t-${r.removed ? 'bad' : 'mute'}">•</span><span class="row-n">${esc(nm(r))}</span>${r.removed ? pill('bad', 'مشال') : pill('mute', 'مخفي')}</div>
+    <p class="solo" style="margin:6px 0 8px">${esc(label[r.kind] || r.kind)}</p>
+    <button class="copybtn" type="button" data-perestore="${esc(r.ref_id)}" data-perestore-kind="${esc(r.kind)}" style="padding:6px 10px;font-size:11.5px;border-radius:8px;border:1px solid #d9d3c6;background:#fff;font-family:inherit">↩️ رجّعه للصفحة</button>
+  </div>`).join('')}</div>`;
+}
+
+function homeTiles() {
+  const all = [
+    { ref: 'sites', href: '#/sites', icon: '🌐', title: 'المواقع', sub: `${ar(D.sites.length)} موقع` },
+    { ref: 'apps', href: '#/apps', icon: '🧩', title: 'البرامج', sub: `${ar(D.programs.length)} برامج` },
+    { ref: 'clients', href: '#/clients', icon: '🏢', title: 'العملاء', sub: D.clients.length === 1 ? 'عميل واحد' : ar(D.clients.length) + ' عملاء' },
+    { ref: 'media', href: '#/media', icon: '🎬', title: 'الميديا', sub: 'القنوات والأرقام' },
+    ...['self', 'work', 'other'].map((k) => ({ ref: 'pj-' + k, href: `#/projects/g/${k}`, icon: PJ_ICON[k], title: PJ[k], sub: `${ar(projectsIn(k).length)} مشروع` })),
+    ...(jobsProj() ? [{ ref: 'jobs', href: '#/projects/jobs', icon: '💼', title: 'وظائف لينكد إن', sub: jobsProj().summary || '' }] : []),
+    { ref: 'passwords', href: '#/passwords', icon: '🔑', title: 'كلمات السر', sub: `${ar(D.secrets.length)} حساب` },
+  ];
+  const keep = peVisible('tile', all.map((t) => t.ref));
+  return keep.map((r) => all.find((t) => t.ref === r)).filter(Boolean).map((t) => ({ ...t, hidden: peHidden('tile', t.ref) }));
+}
+
 function viewHome() {
-  return `${statStrip()}
+  return `
   <h1>الرئيسية</h1>
   <p class="sub">كل حاجة في مكان واحد: البرامج، العملاء، الميديا، والمشاريع.</p>
+  ${statStrip()}
+  <div class="tiles" data-pegroup="tile">
+    ${homeTiles().map((t) => `<div data-peitem="${esc(t.ref)}" style="${t.hidden ? 'opacity:.5' : ''}">
+      <a class="tile" href="${esc(t.href)}" style="width:100%"><span class="ic">${t.icon}</span><b>${esc(t.title)}</b>${t.sub ? `<small>${esc(t.sub)}</small>` : ''}</a>
+      ${t.hidden ? pill('mute', 'مخفي') : ''}${peCtl('tile', t.ref)}</div>`).join('')}
+  </div>
   ${srvStrip()}
   ${digestRows()}
-  <div class="grid">
-    ${card('#/sites', '🌐', 'المواقع', `${ar(D.sites.length)} موقع — افتح بسرعة`)}
-    ${card('#/apps', '🧩', 'البرامج', `${ar(D.programs.length)} برامج — الإصدارات واللينكات`)}
-    ${card('#/clients', '🏢', 'العملاء والسيرفرات', `${D.clients.length === 1 ? 'عميل واحد' : ar(D.clients.length) + ' عميل'} — السيرفر والحسابات والأجهزة`)}
-    ${card('#/media', '🎬', 'الميديا', 'القنوات والأرقام والفيديوهات')}
-    ${card('#/projects', '📁', 'المشاريع', `${ar(D.projects.length)} مشروع`)}
-    ${card('#/passwords', '🔑', 'كلمات السر', `${ar(D.secrets.length)} حساب`)}
-  </div>
   ${foldRow('#/log', '🗒️', 'آخر التعديلات', `${ar(logFor(null).length)} تعديل — الأحدث فوق`)}`;
 }
 
@@ -652,12 +774,20 @@ function shortStamp() {
 }
 
 function statStrip() {
-  return `<div class="stats">
-    <div class="stat"><b>${ar(D.programs.length)}</b><span>برامج</span></div>
-    <div class="stat"><b>${ar(D.clients.length)}</b><span>عملاء</span></div>
-    <div class="stat"><b id="dev-count">…</b><span>أجهزة مفعّلة</span></div>
-    <div class="stat"><b>${esc(shortStamp())}</b><span>آخر تحديث للصفحة</span></div>
-  </div>`;
+  const items = [
+    { ref: 'n-programs', href: '#/apps', num: (LOADED && !LOADING) ? ar(D.programs.length) : '…', label: 'برامج' },
+    { ref: 'n-clients', href: '#/clients', num: (LOADED && !LOADING) ? ar(D.clients.length) : '…', label: 'عملاء' },
+    { ref: 'n-devices', href: '', num: '<span id="dev-count">…</span>', label: 'أجهزة مفعّلة' },
+    { ref: 'n-stamp', href: '#/log', num: esc(shortStamp()), label: 'آخر تحديث للصفحة' },
+  ];
+  const keep = peVisible('stat', items.map((i) => i.ref));
+  return `<div class="stats" data-pegroup="stat">${keep.map((r) => {
+    const it = items.find((x) => x.ref === r);
+    const hid = peHidden('stat', r);
+    return `<div data-peitem="${esc(r)}" style="display:flex;flex-direction:column;min-width:0;${hid ? 'opacity:.5' : ''}">
+      ${it.href ? `<a class="stat" href="${esc(it.href)}" style="text-decoration:none;color:inherit;width:100%"><b>${it.num}</b><span>${esc(it.label)}</span></a>` : `<div class="stat"><b>${it.num}</b><span>${esc(it.label)}</span></div>`}
+      ${peCtl('stat', r)}</div>`;
+  }).join('')}</div>`;
 }
 
 async function loadDeviceCount() {
@@ -691,6 +821,16 @@ function viewAllClients() {
       <span class="ic">${esc(c.icon || '🏢')}</span>
       <span class="folder-tx"><b>${esc(c.name)}</b><small>${esc((progs[c.program_id] || {}).name || '')}${c.server_status ? ' — ' + esc(c.server_status) : ''}</small></span>
       <span class="chev">›</span></a>`).join('')}</div>` : `<div class="empty">مفيش عملاء مسجلين لسه</div>`}`;
+}
+
+const PJ = { self: 'مشاريع شخصيه', work: 'مشاريع الشغل', other: 'مشاريع أخرى' };
+const PJ_ICON = { self: '📁', work: '🛠️', other: '📂' };
+const projFolder = (p) => (p && (p.folder === 'self' || p.folder === 'work' || p.folder === 'other')) ? p.folder : 'other';
+const projectsIn = (k) => (D.projects || []).filter((p) => p.id !== 'jobs' && projFolder(p) === k);
+const jobsProj = () => (D.projects || []).find((p) => p.id === 'jobs');
+
+function tile(href, icon, title, sub) {
+  return `<a class="tile" href="${href}"><span class="ic">${icon}</span><b>${esc(title)}</b>${sub ? `<small>${esc(sub)}</small>` : ''}</a>`;
 }
 
 function card(href, icon, title, sub) {
@@ -906,9 +1046,23 @@ function manHref(m, fallback) {
   return raw + (raw.indexOf('?') >= 0 ? '&' : '?') + 'download=' + encodeURIComponent(name);
 }
 
+function normShort(v) {
+  const t = String(v || '').trim();
+  if (!t) return '';
+  return /^https?:\/\//i.test(t) ? t : (/^[a-z0-9.-]+\.[a-z]{2,}\//i.test(t) ? 'https://' + t : '');
+}
+
+// اللينك القصير الثابت لملف برنامج، ولو مفيش بيرجع اللينك المباشر
+function shortFor(url) {
+  const u = String(url || '').trim().split('?')[0];
+  if (!u) return '';
+  const hit = (D.files || []).find((f) => f.short_href && String(f.href || '').split('?')[0] === u);
+  return hit ? normShort(hit.short_href) : '';
+}
+
 function fileRow(f) {
   const m = manFor(f.href, f.platform);
-  const href = manHref(m, f.href);
+  const href = normShort(f.short_href) || manHref(m, f.href);
   const ver = latVer(manVersion(m) || f.ver || '');
   const code = manCode(m);
   const isApk = /\.apk(\?|$)/i.test(href);
@@ -994,34 +1148,42 @@ const CLIENT_SECTIONS = [
   ['admin', '👤', 'حساب الأدمن', 'اليوزرنيم والباسورد اللي العميل بيدخل بيهم'],
 ];
 
+// رقم نسخة الكمبيوتر/المتصفح بيتقرا من صف الملفات نفسه (hub_program_files) — مش من عمود مكتوب باليد
+function deskVer(p) {
+  const pid = p && (p.app_id || p.id);
+  const rows = (D.files || []).filter((f) => f.program_id === pid);
+  const d = rows.find((f) => /متصفح/.test(String(f.platform || '')))
+    || rows.find((f) => /ويندوز/.test(String(f.platform || '')))
+    || rows.find((f) => /ويب/.test(String(f.platform || '')));
+  return d ? latVer(String(d.ver || '').trim()) : '';
+}
+
+function projVerShort(p) {
+  const v = projVer(p);
+  if (!v) return '';
+  const and = v.man ? latVer(manVersion(v.man)) : '';
+  if (and && v.winVer && and !== v.winVer) return `الإصدار ${and} — الويندوز ${v.winVer}`;
+  const one = and || v.winVer;
+  return one ? `الإصدار ${one}` : '';
+}
+
 function viewClient(appId, cid) {
   const p = programsById()[appId];
   const c = clientsById()[cid];
   if (!p || !c) return `<div class="empty">العميل مش موجود</div>${backBtn('#/apps')}`;
   const fromAll = LAST_PATH === '#/clients';
+  const cm = MAN.byClient[c.id] || {};
+  const v = cm.man ? latVer(manVersion(cm.man)) : '';
+  const vc = cm.man ? manCode(cm.man) : '';
+  const dv = deskVer(p);
+  const vt = v ? `الموبايل ${esc(v)}${vc ? ' · vc' + esc(vc) : ''}${dv ? ` — الكمبيوتر ${esc(dv)}` : ''}` : (dv ? `الكمبيوتر ${esc(dv)}` : 'مش قادر أقرا ملف الإصدار دلوقتي');
   return `${backBtn(fromAll ? '#/clients' : `#/apps/${encodeURIComponent(appId)}/clients`, fromAll ? 'العملاء والسيرفرات' : 'مشاريع العملاء')}
   <h1>${esc(c.icon || '🏢')} ${esc(c.name)}</h1>
-  <p class="sub">${esc(p.name)}${cleanNotes(c.notes) ? ' — ' + esc(cleanNotes(c.notes)) : ''}</p>
-  ${(() => {
-    const cm = MAN.byClient[c.id] || {};
-    // اللينك الكامل اللي في الداتابيز يظهر زي ما هو، والمانيفست بديل بس لو القيمة ناقصة
-    const mh = fullLink(c.android_href) || manHref(cm.man, c.android_href);
-    const wh = fullLink(c.web_href) || String(c.web_href || '');
-    if (!mh && !wh) return '';
-    const v = cm.man ? latVer(manVersion(cm.man)) : '';
-    const vc = cm.man ? manCode(cm.man) : '';
-    const wv = latVer(String(c.web_ver || '').trim());
-    const sameWeb = !wv || !v || wv === v;
-    const vline = v
-      ? (sameWeb
-        ? `<p class="sub" style="margin:10px 0 0">الإصدار الحالي: <b>${esc(v)}</b>${vc ? ' · vc' + esc(vc) : ''} — الموبايل والكمبيوتر من نفس الإصدار</p>`
-        : `<p class="sub" style="margin:10px 0 0">الإصدار الحالي: الموبايل <b>${esc(v)}</b>${vc ? ' · vc' + esc(vc) : ''} — والكمبيوتر <b>${esc(wv)}</b> (لسه ما اتحدّثش)</p>`)
-      : `<p class="sub" style="margin:10px 0 0;color:#8a5a00">مقدرتش أقرا ملف إصدار المشروع ده دلوقتي، فمش هعرض رقم قديم. اللينكين شغالين زي ما هما.</p>`;
-    return vline;
-  })()}
+  <p class="sub">${esc(p.name)}</p>
   <div class="folders">
     ${CLIENT_SECTIONS.map(([k, ic, t, s]) => folder(`#/apps/${encodeURIComponent(appId)}/clients/${encodeURIComponent(cid)}/${k}`, ic, t, s)).join('')}
-  </div>`;
+  </div>
+  <div class="folder foldrow" style="margin-top:10px"><span class="ic">🏷️</span><span class="folder-tx"><b>الإصدار الحالي</b><small>${vt}</small></span></div>`;
 }
 
 function fullLink(v) {
@@ -1537,8 +1699,8 @@ const ISSUE_ERRS = {
   not_admin: 'المفتاح مش مقبول كصلاحية إدارة على سيرفر العميل.',
   app: 'التطبيق مش معرّف على سيرفر العميل (app_key غلط).',
   bad_app: 'التطبيق مش معرّف على سيرفر العميل (app_key غلط).',
-  device: 'كود الجهاز مش صح — لازم ١٢ حرف/رقم.',
-  bad_device: 'كود الجهاز مش صح — لازم ١٢ حرف/رقم.',
+  device: 'كود الجهاز مش صح — لازم ٨ أو ١٢ حرف/رقم.',
+  bad_device: 'كود الجهاز مش صح — لازم ٨ أو ١٢ حرف/رقم.',
   device_revoked: 'الجهاز ده ملغي — علّم على «إرجاع جهاز ملفي» وأصدر كود جديد.',
   limit: 'وصلت لحد الأجهزة المسموح على السيرفر.',
   issue: 'السيرفر رفض الإصدار من غير سبب واضح.',
@@ -1597,8 +1759,6 @@ async function loadDevices(box, appId, cid, flash) {
   const usedRaw = devField(root, ['used', 'used_count', 'active', 'count', 'devices_count']);
   const used = usedRaw != null ? parseInt(usedRaw, 10) : devices.filter((x) => !devRevoked(x)).length;
   const ownDev = getOwnDev(cid);
-  // عايدة: التطبيق لسه مش بيسجّل أجهزة على السيرفر — لازم الكلام يبان صريح ومفيش رقم مضلل
-  const noDevReg = String(c.app_key || '').toLowerCase() === 'aida';
   const rows = devices.length ? devices.map((x) => {
     const code = String(devField(x, ['device', 'device_code', 'code', 'id']) || '—');
     const rev = devRevoked(x);
@@ -1618,20 +1778,16 @@ async function loadDevices(box, appId, cid, flash) {
       </div>
     </div>`;
   }).join('') : '<div class="empty">مفيش أجهزة مسجلة</div>';
-  box.innerHTML = `
-    ${flash ? `<div class="pill t-ok" style="display:block;text-align:center;margin-bottom:12px">${esc(flash)}</div>` : ''}
-    <div class="kv">
-      ${kvRow('حالة الربط', 'مربوط')}
-      ${kvRow('الأجهزة المفعّلة', noDevReg ? 'لسه مفيش أجهزة مسجّلة' : ((limit == null || limit <= 0) ? String(used) : `${used} من ${limit}`))}
-      ${kvRow('المتاح من الحد', noDevReg ? ((limit == null || limit <= 0) ? 'مش محدد' : `الحد ${limit} — لسه مفيش استهلاك`) : ((limit == null || limit <= 0) ? 'مش محدد' : String(Math.max(0, limit - used))))}
-      ${kvRow('التطبيق', c.app_label || 'حضور وغياب')}
-    </div>
-    ${noDevReg ? '<p class="solo" style="background:#fff8e6;border:1px solid #efd9a3;border-radius:12px;padding:10px 12px">التطبيق لسه مش بيسجّل أجهزة على السيرفر، فمفيش أجهزة بتظهر هنا. تسجيل الأجهزة هييجي مع بناء التطبيق الجاي، وساعتها الأجهزة هتظهر في القسم ده لوحدها.</p>' : ''}
-    <h2>الأجهزة والتفعيل</h2>
+  // تطبيق عايدة بيتحقق من الكود على الموبايل نفسه، فالصفحة مش بتقدر تصدر الكود بتاعه
+  const phoneVerifies = String(c.app_key || '').toLowerCase() === 'aida';
+  const actBlock = phoneVerifies
+    ? `<h2>الأجهزة والتفعيل</h2>
+    <p class="solo">كود التفعيل بيتطلع من برنامج الأكواد اللي معاك — مش من الصفحة دي.</p>`
+    : `    <h2>الأجهزة والتفعيل</h2>
     <p class="solo">كل جهاز بيفتح البرنامج أول مرة بيطلب كود تفعيل. من هنا تصدر الكود وتشوف الأجهزة المسجلة وتلغي جهاز من بعيد.</p>
     <label class="lbl" for="dev-code">كود الجهاز (زي ما هو في شاشة التفعيل)</label>
-    <input id="dev-code" type="text" dir="ltr" autocomplete="off" spellcheck="false" placeholder="XXXX-XXXX-XXXX">
-    <p class="solo">12 حرف/رقم. الشرطات اختيارية.</p>
+    <input id="dev-code" type="text" dir="ltr" autocomplete="off" spellcheck="false" placeholder="XXXX-XXXX">
+    <p class="solo">انسخ الكود من شاشة التفعيل زي ما هو: ٨ أو ١٢ حرف/رقم. الشرطات اختيارية وحروف كبيرة أو صغيرة مش بتفرق.</p>
     <label class="lbl" for="dev-name">اسم الجهاز / اسم العميل (يظهر جنب الجهاز بعد التفعيل)</label>
     <input id="dev-name" type="text" autocomplete="off" placeholder="مثال: موبايل أستاذ سامي">
     <label class="chk"><input id="dev-restore" type="checkbox"><span>إرجاع جهاز ملفي (يلغي الإلغاء ويصدر كود جديد)</span></label>
@@ -1642,7 +1798,16 @@ async function loadDevices(box, appId, cid, flash) {
       <input id="dev-verify" type="text" dir="ltr" autocomplete="off" spellcheck="false" placeholder="كود التفعيل">
       <button class="btn btn-sm" id="dev-verify-go" type="button">تفعيل</button>
     </div>
-    <div id="dev-msg"></div>
+    <div id="dev-msg"></div>`;
+  box.innerHTML = `
+    ${flash ? `<div class="pill t-ok" style="display:block;text-align:center;margin-bottom:12px">${esc(flash)}</div>` : ''}
+    <div class="kv">
+      ${kvRow('حالة الربط', 'مربوط')}
+      ${kvRow('الأجهزة المفعّلة', (limit == null || limit <= 0) ? String(used) : `${used} من ${limit}`)}
+      ${kvRow('المتاح من الحد', (limit == null || limit <= 0) ? 'مش محدد' : String(Math.max(0, limit - used)))}
+      ${kvRow('التطبيق', c.app_label || 'حضور وغياب')}
+    </div>
+    ${actBlock}
     <h2>حد الأجهزة</h2>
     <p class="solo">أقصى عدد أجهزة مفعلة للعميل ده. التغيير بيتحفظ على السيرفر ويسري على إصدار الأكواد الجديد.</p>
     <label class="lbl" for="dev-limit">الحد الأقصى (١ – ٥٠٠)</label>
@@ -1669,7 +1834,7 @@ async function loadDevices(box, appId, cid, flash) {
   if (issueBtn) issueBtn.onclick = async () => {
     const dev = norm(codeIn.value);
     const nm = String(nameIn.value || '').trim();
-    if (dev.length !== 12) { msg.innerHTML = '<div class="err">اكتب كود الجهاز كامل: ١٢ حرف/رقم.</div>'; return; }
+    if (dev.length !== 8 && dev.length !== 12) { msg.innerHTML = '<div class="err">اكتب كود الجهاز زي ما هو في شاشة التفعيل: ٨ أو ١٢ حرف/رقم.</div>'; return; }
     issueBtn.disabled = true; issueBtn.textContent = 'بيصدر…'; msg.innerHTML = ''; out.innerHTML = '';
     // الإصدار عن طريق app_client_act_issue (بتتحقق بمفتاح التحكم). لو سيرفر العميل لسه مفيهوش الدالة، بنرجع للقديمة.
     const restore = !!(restoreIn && restoreIn.checked);
@@ -1696,7 +1861,7 @@ async function loadDevices(box, appId, cid, flash) {
       const root2 = Array.isArray(res) ? (res[0] || {}) : (res || {});
       const got = devField(root2, ['code', 'activation_code', 'act_code', 'p_code']);
       out.innerHTML = got
-        ? `<div class="kv"><div class="kv-i"><b dir="ltr" style="font-size:20px;letter-spacing:1px">${esc(String(got))}</b><span>كود التفعيل — ابعته لصاحب الجهاز</span></div></div>${note}`
+        ? `<div class="kv"><div class="kv-i"><b dir="ltr" style="font-size:20px;letter-spacing:1px">${esc(String(got))}</b><span>كود من السيرفر — بيشتغل في النسخ اللي بتسأل السيرفر. لو التطبيق بيتحقق لوحده، الكود بيطلع من برنامج الأكواد.</span></div></div>${note}`
         : `<p class="solo">${esc(String(JSON.stringify(root2)).slice(0, 240))}</p>${note}`;
     } catch (e) {
       msg.innerHTML = `<div class="err">الإصدار مامشيش: ${issueErrMsg(e)}</div>`;
@@ -1708,7 +1873,7 @@ async function loadDevices(box, appId, cid, flash) {
   if (vBtn) vBtn.onclick = async () => {
     const dev = norm(codeIn.value);
     const code = normCode(verifyIn.value);
-    if (dev.length !== 12 || code.length < 10) { msg.innerHTML = '<div class="err">محتاج كود الجهاز فوق، وكود التفعيل هنا.</div>'; return; }
+    if ((dev.length !== 8 && dev.length !== 12) || code.length < 10) { msg.innerHTML = '<div class="err">محتاج كود الجهاز فوق، وكود التفعيل هنا.</div>'; return; }
     vBtn.disabled = true; vBtn.textContent = 'بيتحقق…'; msg.innerHTML = '';
     try {
       const r = await clientRpc(c, 'app_act_verify', { p_app: actApp, p_device: dev, p_code: code });
@@ -1841,9 +2006,11 @@ function viewClientSection(appId, cid, sec) {
     const supRef = (String(c.server_url || '').match(/^https:\/\/([a-z0-9]{15,})\.supabase\.co/i) || [])[1] || '';
     const mail = String(c.email || '').trim();
     const rows = [];
-    rows.push(linkRow('لينك الموبايل — ابعته للعميل', 'تسطيب التطبيق على الموبايل', mh));
-    rows.push(linkRow('لينك الكمبيوتر — افتح من أي جهاز', 'نسخة تفتح من المتصفح على أي جهاز', wh));
-    rows.push(linkRow('ملف الإصدار اللي الصفحة بتقرا منه', 'ملف JSON بيتقرا تلقائي عشان يعرف آخر نسخة', manUrl));
+    const aShort = normShort(c.android_short) || shortFor(mh) || mh;
+    const wShort = normShort(c.web_short) || shortFor(wh) || wh;
+    rows.push(linkRow('لينك الموبايل — ابعته للعميل', 'تسطيب التطبيق على الموبايل', aShort, aShort));
+    rows.push(linkRow('لينك الكمبيوتر — افتح من أي جهاز', 'نسخة تفتح من المتصفح على أي جهاز', wShort, wShort));
+    if (manUrl) rows.push(`<div class="kv-i" style="opacity:.55;padding:8px 14px"><span style="font-size:11px">ملف الإصدار — الصفحة بتقرا منه، مش بيتبعت لحد</span><b style="font-size:10.5px;font-weight:400;word-break:break-all;direction:ltr;text-align:start">${esc(manUrl)}</b></div>`);
     rows.push(linkRow('إيميل الجيميل', 'إيميل المشروع', mail ? 'mailto:' + mail : '', mail));
     // سيرفر عايدة مستني تحديد السيرفر الصح، فمش بنحط لينك تحتها دلوقتي
     rows.push(linkRow('السيرفر', 'سيرفر البيانات اللي البرنامج بيشتغل عليه', c.id === 'aida' ? '' : fullLink(c.server_url)));
@@ -1858,7 +2025,7 @@ function viewClientSection(appId, cid, sec) {
     const aHref = fullLink(c.android_href) || manHref(am, c.android_href);
     const aVer = latVer(manVersion(am) || c.android_ver || '');
     if (c.android_href) links.push(`<a class="dl" href="${esc(aHref)}"${/[?&]download=/i.test(aHref) ? '' : ' target="_blank" rel="noopener"'}><span class="ic">⬇️</span><span class="dl-tx"><b>${esc(c.android_label || 'نسخة العميل — أندرويد')}${aVer ? ' — الإصدار ' + esc(aVer) : ''}</b><small>${esc(manCode(am) ? 'vc' + manCode(am) : '')}</small></span><span class="chev">›</span></a>`);
-    if (c.web_href) links.push(`<a class="dl" href="${esc(c.web_href)}"${/[?&]download=/i.test(c.web_href) ? '' : ' target="_blank" rel="noopener"'}><span class="ic">↗️</span><span class="dl-tx"><b>${esc(c.web_label || 'نسخة الويب')}</b><small>${esc(latVer(c.web_ver || ''))}</small></span><span class="chev">›</span></a>`);
+    if (c.web_href) links.push(`<a class="dl" href="${esc(c.web_href)}"${/[?&]download=/i.test(c.web_href) ? '' : ' target="_blank" rel="noopener"'}><span class="ic">↗️</span><span class="dl-tx"><b>${esc(c.web_label || 'نسخة الويب')}</b><small>${esc(deskVer(p))}</small></span><span class="chev">›</span></a>`);
     return `${head}${links.length ? `<div class="btns">${links.join('')}</div>` : `<div class="empty">مفيش نسخ مسجلة لسه</div>`}`;
   }
 
@@ -1929,18 +2096,28 @@ function viewMedia() {
 
 /* ============ المشاريع ============ */
 function viewProjects() {
-  const decisions = Array.isArray(D.meta.decisions) ? D.meta.decisions : [];
   return `${backBtn('#/', 'الرئيسية')}
   <h1>المشاريع</h1>
-  <p class="sub">${ar(D.projects.length)} مشروع</p>
-  ${decisions.length ? `<section class="sect"><h2>✋ مستني قرارك <span class="pill t-wait">${ar(decisions.length)} قرارات</span></h2>
-    <div class="kv">${decisions.map((d) => `<div class="kv-i"><span>${esc(d.name)}</span><b>${esc(d.value || 'مستني')}</b>${d.detail ? `<small style="color:var(--ink2);font-weight:400">${esc(d.detail)}</small>` : ''}</div>`).join('')}</div></section>` : ''}
-  <div class="grid">
-    ${D.projects.map((p) => `<a class="card" href="#/projects/${encodeURIComponent(p.id)}">
-      <span class="ic">${esc(p.icon || '📁')}</span>
-      <span class="card-tx"><b>${esc(p.short || p.name)}</b>${projVerLine(p) ? `<small>${projVerLine(p)}</small>` : ''}<small>${esc(p.summary || '')}</small></span>
-      <span class="chev">›</span></a>`).join('')}
+  <div class="folders">
+    ${['self', 'work', 'other'].map((k) => folder(`#/projects/g/${k}`, PJ_ICON[k], PJ[k], `${ar(projectsIn(k).length)} مشروع`)).join('')}
   </div>`;
+}
+
+function viewProjectGroup(k) {
+  const key = PJ[k] ? k : 'other';
+  const all = projectsIn(key);
+  const keep = peVisible('project', all.map((p) => p.id));
+  const list = keep.map((id) => all.find((p) => p.id === id)).filter(Boolean);
+  return `${backBtn('#/', 'الرئيسية')}
+  <h1>${PJ_ICON[key]} ${esc(PJ[key])}</h1>
+  ${list.length ? `<div class="grid" data-pegroup="project">
+    ${list.map((p) => `<div data-peitem="${esc(p.id)}" style="${peHidden('project', p.id) ? 'opacity:.5' : ''}">
+      <a class="card" href="#/projects/${encodeURIComponent(p.id)}" style="width:100%">
+      <span class="ic">${esc(p.icon || '📁')}</span>
+      <span class="card-tx"><b>${esc(p.name)}</b>${p.summary ? `<small>${esc(p.summary)}</small>` : ''}</span>
+      <span class="chev">›</span></a>
+      ${peHidden('project', p.id) ? pill('mute', 'مخفي') : ''}${peCtl('project', p.id)}</div>`).join('')}
+  </div>` : '<div class="empty">الفولدر ده فاضي</div>'}`;
 }
 
 function renderBlock(b) {
@@ -1962,6 +2139,13 @@ function renderBlock(b) {
   if (b.kind === 'texts') {
     return `<h3>${esc(b.heading)}</h3>${b.intro ? `<p class="sub">${esc(b.intro)}</p>` : ''}
       ${(b.texts || []).map((t) => `<div class="row" style="margin-bottom:8px"><div class="row-h"><span class="row-n">${esc(t.title)}</span></div><p class="solo" style="white-space:pre-wrap">${esc(t.body)}</p></div>`).join('')}`;
+  }
+  if (b.kind === 'jobs') {
+    return `<h3>${esc(b.heading || '')}</h3>${b.intro ? `<p class="sub">${esc(b.intro)}</p>` : ''}
+      <div class="rows">${(b.items || []).map((j) => `<details class="row"><summary class="row-h"><span class="dot t-info">•</span><span class="row-n">${esc(j.title)}</span><span class="chev">⌄</span></summary>
+        <p class="solo" style="white-space:pre-wrap">${esc(j.meta || '')}${j.why ? '\n' + esc(j.why) : ''}${j.gap ? '\n' + esc(j.gap) : ''}</p>
+        ${j.url ? `<a class="dl" href="${esc(j.url)}" target="_blank" rel="noopener" style="margin-top:8px"><span class="ic">↗️</span><span class="dl-tx"><b>قدّم على الوظيفة</b><small>${esc(j.co || '')}</small></span><span class="chev">›</span></a>` : ''}
+      </details>`).join('')}</div>`;
   }
   if (b.kind === 'callout') {
     return `<div class="hero"><span class="ic">💡</span><div><h2>${esc(b.title)}</h2><p>${esc(b.text)}</p></div></div>`;
@@ -1988,21 +2172,46 @@ function projBlock(b) {
     texts: ['📝', (b.texts || []).length, 'نص'],
     clients: ['🏢', (b.items || []).length, 'عميل'],
     videos: ['🎬', (b.videos || []).length, 'فيديو'],
+    jobs: ['💼', (b.items || []).length, 'وظيفة'],
   }[b.kind];
   if (!meta || !meta[1]) return renderBlock(b);
   const sub = `${ar(meta[1])} ${meta[2]} — افتح تشوفهم`;
   return `<details class="pblock"><summary class="folder foldrow"><span class="ic">${meta[0]}</span><span class="folder-tx"><b>${esc(b.heading || '')}</b><small>${esc(sub)}</small></span><span class="chev">›</span></summary><div class="pbody">${renderBlock(b)}</div></details>`;
 }
 
+function pfilesFor(pid) {
+  return (D.pe || [])
+    .filter((r) => r.kind === 'file' && r.parent === pid && !r.removed && (EDIT.on || !r.hidden))
+    .sort((x, y) => ((x.sort || 0) - (y.sort || 0)) || String(x.title || '').localeCompare(String(y.title || ''), 'ar'));
+}
+
+function pfBlock(pid) {
+  const rows = pfilesFor(pid);
+  if (!rows.length) return '';
+  return `<h3>📁 ملفات المشروع</h3><div class="rows" data-pegroup="file">${rows.map((f) => `<div class="row" data-peitem="${esc(f.ref_id)}" style="${f.hidden ? 'opacity:.5' : ''}">
+    <div class="row-h"><span class="dot t-${f.hidden ? 'mute' : 'info'}">•</span><span class="row-n">${esc(f.title || 'ملف')}</span>${f.hidden ? pill('mute', 'مخفي') : ''}</div>
+    <p class="solo f-acts" style="margin:6px 0 8px"><button type="button" class="btn-ghost fbtn" data-fopen="${esc(f.href || '')}" data-ftitle="${esc(f.title || '')}">افتح الملف ↗</button><button type="button" class="btn-ghost fbtn fbtn-dl" data-fget="${esc(f.href || '')}" data-ftitle="${esc(f.title || '')}">⤓ نزّل</button><span class="fmsg" data-fmsg="${esc(f.ref_id)}"></span></p>
+    ${peCtl('file', f.ref_id)}</div>`).join('')}</div>`;
+}
+
 function viewProject(id) {
   const p = D.projects.find((x) => x.id === id);
   if (!p) return `<div class="empty">المشروع مش موجود</div>${backBtn('#/projects')}`;
-  const blocks = (p.body && p.body.blocks) || [];
+  const rawBlocks = (p.body && p.body.blocks) || [];
+  const bIndex = rawBlocks.map((b, i) => ({ b, i, ref: p.id + ':' + blockRef(b, i) }));
+  const bKeep = peVisible('block', bIndex.map((x) => x.ref));
+  const blocks = bKeep.map((r) => { const it = bIndex.find((x) => x.ref === r); return it ? it.b : null; }).filter(Boolean);
   const ver = projVerLine(p);
   return `${backBtn('#/projects', 'المشاريع')}
   <h1>${esc(p.icon || '')} ${esc(p.title || p.name)}</h1>
   ${p.summary ? `<div class="hero"><span class="ic">📌</span><div><p>${esc(p.summary)}</p></div></div>` : ''}
-  ${blocks.map(projBlock).join('')}
+  <div data-pegroup="block">${blocks.map((b) => {
+    const it = bIndex.find((x) => x.b === b);
+    const ref = it ? it.ref : p.id + ':b';
+    const hid = peHidden('block', ref);
+    return `<div data-peitem="${esc(ref)}" style="${hid ? 'opacity:.5' : ''}">${projBlock(b)}${hid ? pill('mute', 'مخفي') : ''}${peCtl('block', ref)}</div>`;
+  }).join('')}</div>
+  ${pfBlock(p.id)}
   ${ver ? `<div class="folder foldrow"><span class="ic">🏷️</span><span class="folder-tx"><b>الإصدار الحالي</b><small>${esc(String(ver).replace(/^الإصدار الحالي:?\s*/, ''))}</small></span></div>` : (p.badge ? `<div class="folder foldrow"><span class="ic">🏷️</span><span class="folder-tx"><b>الإصدار الحالي</b><small>${esc(p.badge)}</small></span></div>` : '')}`;
 }
 
@@ -2099,8 +2308,85 @@ function bindChangePassword() {
   if (btn) btn.onclick = (ev) => { ev.preventDefault(); run(); };
 }
 
+/* ============ ملفات المشروع: روابط موقّعة من bucket خاص ============ */
+const FILE_BUCKET = 'hub-files';
+const FILE_TTL = 3600; /* ساعة: يفتح الملف، يقراه، ويرجعله تاني */
+
+function fIsUrl(h) { return /^https?:\/\//i.test(String(h || '')); }
+function fErr(e) {
+  const c = e && e.code;
+  if (c === 'no-session') return 'سجّل الدخول تاني';
+  if (c === 'missing') return 'الملف مش مرفوع على السيرفر لسه';
+  return 'مش قادر أفتح الملف دلوقتي — جرّب تاني';
+}
+function fSay(ref, txt) {
+  if (!ref) return;
+  try {
+    const el = document.querySelector('[data-fmsg="' + ref.replace(/"/g, '') + '"]');
+    if (el) el.textContent = txt || '';
+  } catch (e) { /* ignore */ }
+}
+function fName(title, href) {
+  const t = String(title || '').trim().replace(/[\\/:*?"<>|]+/g, '-');
+  const m = String(href || '').match(/\.([a-z0-9]{2,5})$/i);
+  const ext = m ? m[1] : '';
+  return ext ? (t || 'ملف') + '.' + ext : (t || 'ملف');
+}
+async function fSigned(path) {
+  const s = await sb.auth.getSession();
+  const sess = s && s.data ? s.data.session : null;
+  if (!sess) { const e = new Error('no-session'); e.code = 'no-session'; throw e; }
+  const r = await sb.storage.from(FILE_BUCKET).createSignedUrl(path, FILE_TTL);
+  if (r && r.error) {
+    const msg = String(r.error.message || '');
+    const e = new Error(msg || 'sign');
+    e.code = (/not.?found|does not exist|404/i.test(msg)) ? 'missing' : 'sign';
+    throw e;
+  }
+  return r.data.signedUrl;
+}
+async function fOpen(href, ref) {
+  if (!href) { fSay(ref, 'الملف مش مربوط بالصف لسه'); return; }
+  if (fIsUrl(href)) { window.open(href, '_blank', 'noopener'); return; }
+  fSay(ref, 'بجهّز الملف…');
+  try {
+    const u = await fSigned(href);
+    fSay(ref, '');
+    window.open(u, '_blank', 'noopener');
+  } catch (e) { fSay(ref, fErr(e)); }
+}
+async function fDownload(href, ref, title) {
+  if (!href) { fSay(ref, 'الملف مش مربوط بالصف لسه'); return; }
+  if (fIsUrl(href)) { window.open(href, '_blank', 'noopener'); return; }
+  fSay(ref, 'بجهّز التحميل…');
+  try {
+    const u = await fSigned(href);
+    const res = await fetch(u);
+    if (!res.ok) { const e = new Error('fetch'); e.code = res.status === 400 || res.status === 404 ? 'missing' : 'sign'; throw e; }
+    const blob = await res.blob();
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = fName(title, href);
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => { try { URL.revokeObjectURL(a.href); } catch (e) {} }, 20000);
+    fSay(ref, '');
+  } catch (e) { fSay(ref, fErr(e)); }
+}
+
 /* ============ تشغيل ============ */
 document.addEventListener('click', (ev) => {
+  const f = ev.target && ev.target.closest ? ev.target.closest('[data-fopen],[data-fget]') : null;
+  if (f) {
+    ev.preventDefault(); ev.stopPropagation();
+    const row = f.closest('.row');
+    const ref = row ? (row.getAttribute('data-peitem') || '') : '';
+    const title = f.getAttribute('data-ftitle') || '';
+    if (f.hasAttribute('data-fget')) fDownload(f.getAttribute('data-fget') || '', ref, title);
+    else fOpen(f.getAttribute('data-fopen') || '', ref);
+    return;
+  }
   const b = ev.target && ev.target.closest ? ev.target.closest('[data-pw-eye]') : null;
   if (!b) return;
   ev.preventDefault(); ev.stopPropagation();

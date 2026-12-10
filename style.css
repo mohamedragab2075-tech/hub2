@@ -208,3 +208,28 @@ details.pblock[open]>summary.foldrow{border-bottom-left-radius:0;border-bottom-r
 .srvlist .srvbar{border-bottom:1px solid var(--hair)}
 .srvlist .srvbar:last-child{border-bottom:0}
 .srvnote{color:var(--ink2);font-size:12.5px;line-height:1.6;margin:10px 0 16px}
+
+/* مربعات الرئيسية */
+.tiles{display:grid;gap:10px;grid-template-columns:1fr 1fr}
+@media(min-width:720px){.tiles{grid-template-columns:repeat(3,1fr)}}
+.tile{display:flex;flex-direction:column;gap:8px;padding:14px;border:1px solid var(--hair);border-radius:var(--r);
+  background:#fff;text-decoration:none;color:inherit;min-height:112px;justify-content:flex-start}
+.tile .ic{width:38px;height:38px;border-radius:12px;background:var(--mute-bg);display:flex;align-items:center;justify-content:center;font-size:19px}
+.tile b{font-size:14.5px;line-height:1.3}
+.tile small{color:var(--ink2);font-size:11.5px;line-height:1.45;margin-top:auto}
+
+/* وضع التعديل: كل مربع/كارت جوه غلاف، والكنترول بره اللينك عشان الضغط عليه ما يفتحش الصفحة */
+.tiles > div,.grid > div{display:flex;flex-direction:column;min-width:0}
+.tiles > div > .tile,.grid > div > .card{height:100%}
+
+/* الأرقام في أول الرئيسية: كل رقم لينك، والكنترول بره اللينك */
+.stats > div{display:flex;flex-direction:column;min-width:0}
+.stats > div > .stat{height:100%}
+.stats a.stat{text-decoration:none;color:inherit}
+
+/* ملفات المشروع: فتح/تنزيل */
+.f-acts{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.f-acts .fbtn{min-height:40px;padding:0 14px;font-size:13px;font-weight:600;background:#fff;color:var(--ink);border:1px solid #d8dde4;border-radius:999px}
+.f-acts .fbtn:active{background:#eef2f7}
+.f-acts .fbtn-dl{border-color:#c9d7e8;background:#f4f8fd}
+.f-acts .fmsg{font-size:12px;color:var(--mute);min-height:1em}
