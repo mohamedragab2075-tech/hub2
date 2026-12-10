@@ -14,8 +14,8 @@ const latVer = (v) => String(v == null ? '' : v).replace(/[٠-٩]+(?:[٫.][٠-٩
   (m) => m.replace(/٫/g, '.').replace(/[٠-٩]/g, (c) => String(AR.indexOf(c))));
 const MONTHS = ['يناير', 'فبراير', 'مارس', 'أبريل', 'مايو', 'يونيو', 'يوليو', 'أغسطس', 'سبتمبر', 'أكتوبر', 'نوفمبر', 'ديسمبر'];
 // وقت النشر: بيتكتب وقت الرفع على GitHub Pages، مش وقت فتح الصفحة.
-const BUILD_STAMP = '٩ ديسمبر، ١١:٣٠ م';
-const BUILD_STAMP_LONG = 'آخر تحديث للصفحة الساعة ١١ و٣٠ دقيقة مساءً (٩ ديسمبر)';
+const BUILD_STAMP = '١٠ ديسمبر، ٢:٣٣ ص';
+const BUILD_STAMP_LONG = 'آخر تحديث للصفحة الساعة ٢ و٣٣ دقايق صباحًا (١٠ ديسمبر)';
 
 function stampNow() {
   return BUILD_STAMP_LONG;
@@ -25,8 +25,9 @@ function stampNow() {
 const PALM = { url: 'https://hncgurjzsdaeobtdhoqg.supabase.co', anon: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImhuY2d1cmp6c2RhZW9idGRob3FnIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTY2Nzk2NDYsImV4cCI6MjExMTI1NTY0Nn0.U47vQ3SZn-na6QSmKmbKxfIY-PDXCdTu5oxwv53zZFM' };
 const SRVS = {};
 const BKS = {};
-const SRV_TXT = { ok: 'شغال', warning: 'فيه تنبيه', error: 'واقف', unknown: 'مش معروف', fail: 'مش قادر أجيب الحالة', loading: 'بيفحص…' };
-const SRV_TONE = { ok: 'ok', warning: 'warn', error: 'err', unknown: 'unk', fail: 'unk', loading: 'unk' };
+const SRV_TXT = { ok: 'شغال', warning: 'فيه تنبيه', error: 'واقف', unknown: 'مش معروف', stale: 'مش متأكد', fail: 'مش قادر أجيب الحالة', loading: 'بيفحص…' };
+const SRV_TONE = { ok: 'ok', warning: 'warn', error: 'err', unknown: 'unk', stale: 'warn', fail: 'unk', loading: 'unk' };
+const SRV_STALE_MIN = 30;
 const APP_NAME = { docs: 'المستندات', attendance: 'الحضور', palmcity: 'بالم سيتي', palm: 'بالم سيتي', hvac: 'التكييف', cable: 'الكابلات', panel: 'البانل', battery: 'البطاريات', bundle: 'الباكدج', aida: 'عايدة', storekeeper: 'أمين المخزن', viewer: 'المشاهد', fingerprint: 'الحضور' };
 
 function cairoParts(d, opts) {
@@ -80,11 +81,23 @@ function appName(v) {
 }
 
 function srvLabel(c) {
-  return c.id === 'palm-city' ? 'سيرفر ' + String(c.name || '') : String(c.name || '');
+  const base = c.id === 'palm-city' ? 'سيرفر ' + String(c.name || '') : String(c.name || '');
+  const tag = c.app_key === 'stock' ? 'المخازن' : (c.app_key === 'fingerprint' ? 'الحضور' : '');
+  if (!tag || base.indexOf(tag) !== -1) return base;
+  return base + ' — ' + tag;
+}
+
+function srvState(c) {
+  const st = SRVS[c.id] || { state: 'loading' };
+  if (st.state === 'ok' || st.state === 'warning') {
+    const t = st.checked ? new Date(st.checked).getTime() : 0;
+    if (!t || isNaN(t) || (Date.now() - t) > SRV_STALE_MIN * 60000) return { state: 'stale', checked: st.checked, backup: st.backup };
+  }
+  return st;
 }
 
 function srvRow(c) {
-  const st = SRVS[c.id] || { state: 'loading' };
+  const st = srvState(c);
   const tone = SRV_TONE[st.state] || 'unk';
   const meta = [];
   if (st.checked) meta.push('آخر فحص ' + arClock(st.checked));
@@ -92,19 +105,50 @@ function srvRow(c) {
   return `<div class="srvbar ${tone}"><span class="srvdot"></span><b>${esc(srvLabel(c))}</b><span class="srvst">${esc(SRV_TXT[st.state] || SRV_TXT.unknown)}</span>${meta.length ? `<span class="srvmeta">${esc(meta.join(' · '))}</span>` : ''}</div>`;
 }
 
-function srvBars() {
+function srvList() {
   const list = (D.clients || []).filter((c) => c.server_url);
   if (!list.length) return '';
-  return `<div class="srvbars" id="srvbars">${list.map(srvRow).join('')}</div>`;
+  return `<div class="srvlist" id="srvbars">${list.map(srvRow).join('')}</div>`;
+}
+
+function foldRow(href, icon, title, sub, extra) {
+  return `<a class="folder foldrow${extra ? ' ' + extra : ''}" href="${href}"><span class="ic">${icon}</span><span class="folder-tx"><b>${esc(title)}</b><small>${esc(sub)}</small></span><span class="chev">›</span></a>`;
+}
+
+function srvStrip() {
+  const list = (D.clients || []).filter((c) => c.server_url);
+  if (!list.length) return '';
+  const rows = list.map((c) => ({ c, st: srvState(c) }));
+  const pick = (a) => rows.filter((r) => a.indexOf(r.st.state) !== -1).map((r) => srvLabel(r.c));
+  const bad = pick(['error', 'fail']);
+  const warn = pick(['warning', 'stale']);
+  const unk = pick(['unknown']);
+  const loading = pick(['loading']);
+  const cap = (a) => (a.length > 2 ? a.slice(0, 2).join('، ') + ' و' + ar(a.length - 2) + ' غيرهم' : a.join('، '));
+  let tone = 'tone-ok', txt = 'كلهم شغالين';
+  if (bad.length) { tone = 'tone-err'; txt = 'واقف: ' + cap(bad); }
+  else if (warn.length) { tone = 'tone-warn'; txt = 'محتاج نظرة: ' + cap(warn); }
+  else if (unk.length) { tone = 'tone-unk'; txt = 'مش معروف: ' + cap(unk); }
+  else if (loading.length) { tone = 'tone-unk'; txt = 'بيفحص…'; }
+  const row = foldRow('#/servers', '🖥️', 'السيرفرات', `${ar(list.length)} سيرفر — ${txt}`, tone);
+  return row.replace('class="folder foldrow', 'id="srvstrip" class="folder foldrow');
 }
 
 function paintServer() {
   const el = document.getElementById('srvbars');
-  if (!el) return;
-  const box = document.createElement('div');
-  box.innerHTML = srvBars();
-  const next = box.firstElementChild;
-  if (next) el.replaceWith(next);
+  if (el) {
+    const box = document.createElement('div');
+    box.innerHTML = srvList();
+    const next = box.firstElementChild;
+    if (next) el.replaceWith(next);
+  }
+  const st = document.getElementById('srvstrip');
+  if (st) {
+    const box2 = document.createElement('div');
+    box2.innerHTML = srvStrip();
+    const next2 = box2.firstElementChild;
+    if (next2) st.replaceWith(next2);
+  }
 }
 
 function srvBase(c) {
@@ -219,7 +263,7 @@ function isThisDevice(ua, seen) {
 }
 
 /* ============ الحالة ============ */
-const HUB_VER = 'V.80';
+const HUB_VER = 'V.88';
 
 const D = {
   programs: [], files: [], history: [], clients: [], secrets: [],
@@ -251,6 +295,7 @@ async function loadAll() {
     D.changelog = (lg.error ? [] : (lg.data || [])).sort((a, b) => new Date(b.at || 0) - new Date(a.at || 0));
   } catch (e) { D.changelog = []; }
   await loadManifests();
+  await loadProjectVersions();
   const meta = await sb.from('hub_meta').select('*');
   if (meta.error) throw new Error(`hub_meta: ${meta.error.message}`);
   D.meta = {};
@@ -276,7 +321,7 @@ function header() {
 }
 
 function shell(inner) {
-  return `${header()}${srvBars()}<main class="wrap">${inner}<p class="stamp">${esc(stampNow())}</p>${footer()}</main>`;
+  return `${header()}<main class="wrap">${inner}<p class="stamp">${esc(stampNow())}</p>${footer()}</main>`;
 }
 
 function footer() {
@@ -327,6 +372,9 @@ function render() {
     else if (p[0] === 'apps' && p[2] === 'clients' && p.length === 3) html = viewAppClients(p[1]);
     else if (p[0] === 'apps' && p[2] === 'clients' && p.length === 4) html = viewClient(p[1], p[3]);
     else if (p[0] === 'apps' && p[2] === 'clients' && p.length === 5) html = viewClientSection(p[1], p[3], p[4]);
+    else if (p[0] === 'servers') html = viewServers();
+    else if (p[0] === 'list' && p.length === 2) html = viewList(p[1]);
+    else if (p[0] === 'log') html = viewLog();
     else if (p[0] === 'sites') html = viewSites();
     else if (p[0] === 'media') html = viewMedia();
     else if (p[0] === 'projects' && p.length === 1) html = viewProjects();
@@ -334,7 +382,7 @@ function render() {
     else if (p[0] === 'passwords') html = viewPasswords();
     else html = `<div class="empty">الصفحة مش موجودة</div>${backBtn('#/', 'الرئيسية')}`;
   } catch (e) {
-    html = `<div class="err">حصلت مشكلة في العرض: ${esc(e.message)}</div>`;
+    html = `<div class="err">حصلت مشكلة في العرض — جرّب تحديث الصفحة، ولو كرر ابعتلي.</div>`;
   }
   $root().innerHTML = shell(html);
   bind();
@@ -352,6 +400,8 @@ function bind() {
   const cp = document.getElementById('chpw');
   if (cp) cp.onclick = () => go('#/password');
   bindChangePassword();
+  const srf = document.getElementById('srvrefresh');
+  if (srf) srf.onclick = async () => { srf.disabled = true; srf.textContent = 'بيفحص…'; try { await loadServer(); } catch (e) {} srf.disabled = false; srf.textContent = 'أعد الفحص'; };
   document.querySelectorAll('[data-copy]').forEach((b) => {
     b.onclick = async () => {
       const v = b.getAttribute('data-copy') || '';
@@ -509,23 +559,46 @@ function urlAuthError() {
 }
 
 /* ============ الرئيسية ============ */
-function digestBlocks() {
-  const mk = (obj, dot) => {
-    if (!obj || !Array.isArray(obj.items) || !obj.items.length) return '';
-    return `<section class="sect">
-      <h2>${esc(obj.title || '')}</h2>
-      ${obj.sub ? `<p class="sub">${esc(obj.sub)}</p>` : ''}
-      <div class="rows">${obj.items.map((t) => `<div class="row"><div class="row-h"><span class="dot ${dot}">•</span><span class="row-n">${esc(t)}</span></div></div>`).join('')}</div>
-    </section>`;
-  };
-  return mk(D.meta.digest, 't-info') + mk(D.meta.blocked, 't-wait');
+function digestRows() {
+  const blocks = [['digest', D.meta.digest, '📌'], ['blocked', D.meta.blocked, '⏳']]
+    .filter(([k, o]) => o && Array.isArray(o.items) && o.items.length);
+  return blocks.map(([k, o, ic]) => foldRow(`#/list/${k}`, ic, o.title || 'مستني قرارك', `${ar(o.items.length)} ${o.items.length === 1 ? 'بند' : 'بنود'} — افتح تشوفهم`)).join('');
+}
+
+function viewList(k) {
+  const o = k === 'blocked' ? D.meta.blocked : D.meta.digest;
+  if (!o || !Array.isArray(o.items) || !o.items.length) return `<div class="empty">مفيش حاجة هنا</div>${backBtn('#/', 'الرئيسية')}`;
+  const dot = k === 'blocked' ? 't-wait' : 't-info';
+  return `${backBtn('#/', 'الرئيسية')}
+  <h1>${esc(o.title || '')}</h1>
+  ${o.sub ? `<p class="sub">${esc(o.sub)}</p>` : ''}
+  <div class="rows">${o.items.map((t) => `<div class="row"><div class="row-h"><span class="dot ${dot}">•</span><span class="row-n">${esc(t)}</span></div></div>`).join('')}</div>`;
+}
+
+function viewLog() {
+  const rows = logFor(null);
+  return `${backBtn('#/', 'الرئيسية')}
+  <h1>🗒️ آخر التعديلات</h1>
+  <p class="sub">${rows.length ? `${ar(rows.length)} تعديل — الأحدث فوق` : 'مفيش تعديلات متسجلة لسه'}</p>
+  ${rows.length ? `<div class="loglist">${rows.map((r) => `<div class="log-i"><div class="d">${esc(fmtLogDate(r.at))}</div><div class="b">${esc(r.body || '')}</div></div>`).join('')}</div>` : ''}`;
+}
+
+function viewServers() {
+  const list = (D.clients || []).filter((c) => c.server_url);
+  return `${backBtn('#/', 'الرئيسية')}
+  <h1>🖥️ السيرفرات</h1>
+  <p class="sub">${list.length ? `${ar(list.length)} سيرفر — حالة كل واحد وآخر فحص` : 'مفيش سيرفرات متسجلة'}</p>
+  ${srvList()}
+  <p class="srvnote">لو آخر فحص بقاله أكتر من ٣٠ دقيقة، الحالة بتظهر «مش متأكد» بدل «شغال»، عشان لو الفحص نفسه وقف ما نطمنّكش على الفاضي.</p>
+  <button class="btn btn-sm" id="srvrefresh">أعد الفحص</button>`;
 }
 
 function viewHome() {
   return `${statStrip()}
   <h1>الرئيسية</h1>
   <p class="sub">كل حاجة في مكان واحد: البرامج، العملاء، الميديا، والمشاريع.</p>
-  ${digestBlocks()}
+  ${srvStrip()}
+  ${digestRows()}
   <div class="grid">
     ${card('#/sites', '🌐', 'المواقع', `${ar(D.sites.length)} موقع — افتح بسرعة`)}
     ${card('#/apps', '🧩', 'البرامج', `${ar(D.programs.length)} برامج — الإصدارات واللينكات`)}
@@ -534,7 +607,7 @@ function viewHome() {
     ${card('#/projects', '📁', 'المشاريع', `${ar(D.projects.length)} مشروع`)}
     ${card('#/passwords', '🔑', 'كلمات السر', `${ar(D.secrets.length)} حساب`)}
   </div>
-  ${logBlock(logFor(null), 'تعديلات عامة', 'أي تعديل بيمس كل المشاريع بيظهر هنا.')}`;
+  ${foldRow('#/log', '🗒️', 'آخر التعديلات', `${ar(logFor(null).length)} تعديل — الأحدث فوق`)}`;
 }
 
 /* ============ سجل التعديلات ============ */
@@ -678,7 +751,7 @@ function folder(href, icon, title, sub) {
 }
 
 /* ---- الإصدار واللينكات + سجل الإصدارات ---- */
-const MAN = { owner: null, client: null, err: '', byClient: {} };
+const MAN = { owner: null, client: null, err: '', byClient: {}, byFile: {}, fileDate: {} };
 const APP_DIST = 'https://jgrkewdoaihetmzihcbu.supabase.co/storage/v1/object/public/app-dist/';
 
 // أسماء ملف التحديث المحتملة لكل عميل بالترتيب: عمود manifest، ثم اسم ملف الـAPK، ثم اسم البرنامج.
@@ -721,6 +794,74 @@ async function loadManifests() {
     }
     MAN.byClient[c.id] = { man, name };
   }
+}
+
+// إصدار المشروع بيتقرا من مانيفست الملف نفسه (مش من نص مكتوب في الداتا).
+function fileManUrl(href) {
+  const h = String(href || '').split('?')[0];
+  const m = h.match(/^(.*\/)([^\/]+)\.apk$/i);
+  return m ? m[1] + m[2] + '.json' : '';
+}
+
+async function loadProjectVersions() {
+  MAN.byFile = {}; MAN.fileDate = {};
+  const need = new Set((D.projects || []).filter((p) => p.app_id).map((p) => p.app_id));
+  if (!need.size) return;
+  const rows = (D.files || []).filter((f) => need.has(f.program_id));
+  await Promise.all(rows.map(async (f) => {
+    const u = fileManUrl(f.href);
+    if (!u) { MAN.byFile[f.id] = null; return; }
+    try {
+      const r = await fetch(u + '?cb=' + Date.now(), { cache: 'no-store' });
+      MAN.byFile[f.id] = r.ok ? await r.json() : null;
+    } catch (e) { MAN.byFile[f.id] = null; }
+    try {
+      const h = await fetch(String(f.href).split('?')[0], { method: 'HEAD', cache: 'no-store' });
+      const lm = h.headers.get('last-modified');
+      MAN.fileDate[f.id] = lm ? new Date(lm) : null;
+    } catch (e) { MAN.fileDate[f.id] = null; }
+  }));
+}
+
+function fmtVerDate(d) {
+  if (!d || isNaN(d.getTime())) return '';
+  const p = new Intl.DateTimeFormat('en-GB', { timeZone: 'Africa/Cairo', day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit', hour12: true }).formatToParts(d);
+  const g = (t) => (p.find((x) => x.type === t) || { value: '' }).value;
+  const day = parseInt(g('day'), 10);
+  const mon = parseInt(g('month'), 10) - 1;
+  const hr = parseInt(g('hour'), 10);
+  const mi = String(g('minute') || '').padStart(2, '0');
+  const ap = /p/i.test(g('dayPeriod') || '') ? 'م' : 'ص';
+  if (isNaN(day) || isNaN(mon) || isNaN(hr) || mon < 0) return '';
+  return `${ar(day)} ${MONTHS[mon]} ${ar(hr)}:${ar(mi)} ${ap}`;
+}
+
+// صفوف الإصدار للمشروع: أندرويد من المانيفست، وويندوز من صف الملف.
+function projVer(p) {
+  if (!p || !p.app_id) return null;
+  const rows = (D.files || []).filter((f) => f.program_id === p.app_id);
+  const ands = rows.filter((f) => /أندرويد/.test(String(f.platform || '')));
+  // ممكن يكون فيه أكتر من صف أندرويد (لينك مباشر ولينك قصير)، فبنختار اللي ليه مانيفست فعلي
+  const and = ands.find((f) => MAN.byFile[f.id]) || ands.find((f) => fileManUrl(f.href)) || ands[0] || null;
+  const win = rows.find((f) => /ويندوز/.test(String(f.platform || '')));
+  if (!and && !win) return null;
+  return { and: and || null, win: win || null, man: and ? (MAN.byFile[and.id] || null) : null, winVer: win ? latVer(String(win.ver || '').trim()) : '' };
+}
+
+function projVerLine(p) {
+  const v = projVer(p);
+  if (!v) return '';
+  if (v.and && !v.man) return '<span class="vermiss">مقدرتش أقرا ملف الإصدار دلوقتي</span>';
+  const out = [];
+  if (v.man) {
+    const ver = latVer(manVersion(v.man));
+    const code = manCode(v.man);
+    const kb = v.man.size ? Math.round(Number(v.man.size) / 1024) : 0;
+    const dt = fmtVerDate(MAN.fileDate[v.and.id]);
+    out.push(`الأندرويد <b>${esc(ver)}</b>${code ? ' · vc' + esc(code) : ''}${kb ? ' · ' + ar(kb) + ' كيلو' : ''}${dt ? ' · نزل ' + dt : ''}`);
+  }
+  if (v.winVer) out.push(`الويندوز <b>${esc(v.winVer)}</b>`);
+  return out.join(' — ');
 }
 
 // مطابقة سجل برنامج بمانيفست: الأولوية لصاحب العميل، وإلا مطابقة اسم ملف الـAPK الفعلي من المانيفستات المحمّلة.
@@ -888,10 +1029,11 @@ function fullLink(v) {
   return /^https?:\/\//i.test(t) ? t : '';
 }
 
-function linkRow(label, hint, href) {
+function linkRow(label, hint, href, shown) {
   const st = 'display:block;font-weight:400;color:var(--ink2);font-size:11px;margin-top:2px';
+  const val = String(shown || href || '');
   if (!href) {
-    return `<div class="kv-i"><span>${esc(label)}<small style="${st}">${esc(hint)}</small></span><b>مش محدد</b></div>`;
+    return `<div class="kv-i"><span>${esc(label)}<small style="${st}">${esc(hint)}</small></span><b>مش متاح</b></div>`;
   }
   // الصف كله لينك (مساحة دوس كبيرة على الموبايل) + زرار نسخ منفصل تحته
   return `<div class="kv-i" style="padding:0;gap:0;overflow:hidden">
@@ -899,11 +1041,11 @@ function linkRow(label, hint, href) {
       <span style="flex:1;min-width:0;display:block">
         <b style="display:block;font-size:14px;font-weight:600">${esc(label)}</b>
         <small style="${st}">${esc(hint)}</small>
-        <span style="display:block;margin-top:6px;font-size:11.5px;color:#1f5f8b;word-break:break-all;direction:ltr;text-align:start">${esc(href)}</span>
+        <span style="display:block;margin-top:6px;font-size:11.5px;color:#1f5f8b;word-break:break-all;direction:ltr;text-align:start">${esc(val)}</span>
       </span>
       <span style="font-size:20px;color:var(--ink2);flex:none">›</span>
     </a>
-    <button class="copybtn" type="button" data-copy="${esc(href)}" style="margin:0 14px 12px;padding:7px 12px;font-size:11.5px;border-radius:8px;border:1px solid #d9d3c6;background:#fff;font-family:inherit;cursor:pointer">نسخ اللينك</button>
+    <button class="copybtn" type="button" data-copy="${esc(val)}" style="margin:0 14px 12px;padding:7px 12px;font-size:11.5px;border-radius:8px;border:1px solid #d9d3c6;background:#fff;font-family:inherit;cursor:pointer">نسخ اللينك</button>
   </div>`;
 }
 
@@ -1011,7 +1153,7 @@ function renderLink(box, appId, cid, note, bad) {
       if (anonEl) anonEl.value = '';
       await loadDevices(box, appId, cid);
     } catch (e) {
-      msg.innerHTML = `<div class="err">الربط مامشيش: ${esc(e.message)}</div>`;
+      msg.innerHTML = `<div class="err">الربط مامشيش: ${esc(safeErr(e))}</div>`;
       btn.disabled = false; btn.textContent = 'ربط';
     }
   };
@@ -1055,8 +1197,7 @@ async function loadAccounts(box, appId, cid) {
     const data = await clientRpc(c, `${AP}accounts_list`, { p_token: c.control_key });
     rows = data && Array.isArray(data.rows) ? data.rows : [];
   } catch (e) {
-    const m = /auth|bad_key|token/i.test(e.message) ? 'المفتاح مش مقبول على سيرفر العميل — اربطه تاني من قسم «الأجهزة والترخيص».' : e.message;
-    box.innerHTML = `<div class="err">مقدرتش أقرا حسابات البرنامج: ${esc(m)}</div>`;
+    box.innerHTML = `<div class="err">مقدرتش أقرا حسابات البرنامج: ${esc(safeErr(e))}</div>`;
     return;
   }
   // أعمدة آمنة بس: مفيش باسورد ولا هاش
@@ -1127,10 +1268,7 @@ async function loadAccounts(box, appId, cid) {
       await loadAccounts(box, appId, cid);
       return;
     } catch (e) {
-      const m = String((e && e.message) || e);
-      say2(/404|schema|does not exist|function/i.test(m)
-        ? '<div class="err">إضافة الحساب محتاجة تحديث سيرفر العميل — الدالة app_client_account_create لسه مش موجودة.</div>'
-        : `<div class="err">الإضافة مامشيتش: ${esc(m)}</div>`);
+      say2(`<div class="err">الإضافة مامشيتش: ${esc(safeErr(e))}</div>`);
       addGo.disabled = false; addGo.textContent = 'إضافة الحساب';
     }
   };
@@ -1150,8 +1288,10 @@ async function loadAccounts(box, appId, cid) {
       if (ev) { ev.preventDefault(); ev.stopPropagation(); }
       const un = b.getAttribute('data-acc-edit');
       const r = findRow(un);
-      if (!panel) return;
-      panel.innerHTML = `
+      const rowEl = b.closest('.row');
+      const tgt = rowEl || panel;
+      if (!tgt) return;
+      tgt.innerHTML = `
         <h2>تعديل حساب ${esc(un)}</h2>
         <label class="lbl" for="acc-name">الاسم</label>
         <input id="acc-name" type="text" value="${esc(String(r.name || ''))}" placeholder="اسم صاحب الحساب">
@@ -1170,17 +1310,17 @@ async function loadAccounts(box, appId, cid) {
           <button class="btn-ghost" id="acc-cancel" type="button">إلغاء</button>
         </div>
         <div id="acc-pmsg"></div>`;
-      const sel = panel.querySelector('#acc-status');
+      const sel = tgt.querySelector('#acc-status');
       if (sel) sel.value = stToAr(r.status);
-      const cancel = panel.querySelector('#acc-cancel');
+      const cancel = tgt.querySelector('#acc-cancel');
       if (cancel) cancel.onclick = () => { panel.innerHTML = ''; };
-      const save = panel.querySelector('#acc-save');
+      const save = tgt.querySelector('#acc-save');
       if (save) save.onclick = async () => {
-        const nm = String((panel.querySelector('#acc-name') || {}).value || '').trim();
-        const ro = String((panel.querySelector('#acc-role') || {}).value || '').trim();
+        const nm = String((tgt.querySelector('#acc-name') || {}).value || '').trim();
+        const ro = String((tgt.querySelector('#acc-role') || {}).value || '').trim();
         const sv = arToSt(sel ? sel.value : 'نشط');
-        const pw = String((panel.querySelector('#acc-pass') || {}).value || '');
-        const pm = panel.querySelector('#acc-pmsg');
+        const pw = String((tgt.querySelector('#acc-pass') || {}).value || '');
+        const pm = tgt.querySelector('#acc-pmsg');
         save.disabled = true; save.textContent = 'بيحفظ…';
         try {
           const body = { p_app: appKeyAcc, p_key: c.control_key, p_username: un, p_name: nm, p_role: ro, p_status: sv };
@@ -1190,10 +1330,13 @@ async function loadAccounts(box, appId, cid) {
           if (root2 && root2.ok === false) throw new Error(root2.error || 'save');
           await loadAccounts(box, appId, cid);
         } catch (e) {
-          pm.innerHTML = `<div class="err">الحفظ مامشيش: ${esc(/bad_key/i.test(String(e.message)) ? 'المفتاح مش مقبول' : e.message)}</div>`;
+          pm.innerHTML = `<div class="err">الحفظ مامشيش: ${esc(safeErr(e))}</div>`;
           save.disabled = false; save.textContent = 'حفظ التعديل';
         }
       };
+      const firstF = tgt.querySelector('#acc-name');
+      if (firstF) { try { firstF.focus({ preventScroll: true }); } catch (e) { firstF.focus(); } }
+      if (rowEl) { try { rowEl.scrollIntoView({ block: 'center' }); } catch (e) { rowEl.scrollIntoView(); } }
     };
   });
 
@@ -1218,7 +1361,7 @@ async function loadAccounts(box, appId, cid) {
         }
         await loadAccounts(box, appId, cid);
       } catch (e) {
-        if (msg) msg.innerHTML = `<div class="err">المسح مامشيش: ${esc(/bad_key/i.test(String(e.message)) ? 'المفتاح مش مقبول' : e.message)}</div>`;
+        if (msg) msg.innerHTML = `<div class="err">المسح مامشيش: ${esc(safeErr(e))}</div>`;
         b.disabled = false; b.textContent = 'مسح'; b.removeAttribute('data-armed');
       }
     };
@@ -1271,8 +1414,7 @@ async function loadAdmin(box, appId, cid, flash) {
       await loadAdmin(box, appId, cid, `تم التحديث — اليوزرنيم ${String(r.username || u)}`);
       return;
     } catch (e) {
-      const m = String((e && e.message) || e);
-      say(`<div class="err">الحفظ مامشيش: ${esc(/schema cache|function|404|does not exist/i.test(m) ? 'الدالة app_client_admin_set لسه مش موجودة على سيرفر العميل' : (/bad_key|auth/i.test(m) ? 'المفتاح مش مقبول على سيرفر العميل' : m))}</div>`);
+      say(`<div class="err">الحفظ مامشيش: ${esc(safeErr(e))}</div>`);
       go.disabled = false; go.textContent = 'حفظ على سيرفر العميل';
     }
   };
@@ -1367,13 +1509,26 @@ async function loadSubscription(box, appId, cid, flash) {
   };
 }
 
+// مفيش أي رسالة إنجليزي أو تفاصيل قاعدة بيانات على الشاشة — التفاصيل في الكونسول بس
+function safeErr(e) {
+  const m = String((e && e.message) || e || '');
+  try { console.error('[hub]', m); } catch (x) {}
+  if (/bad_key|token|auth|jwt|مفتاح/i.test(m)) return 'المفتاح مش مقبول على سيرفر العميل — اربط مفتاح التحكم تاني من قسم «الأجهزة والترخيص».';
+  if (/no unique or exclusion constraint|on conflict/i.test(m)) return 'الحفظ محتاج تعديل في قاعدة البيانات — التفاصيل عندي، مش محتاج تعمل حاجة.';
+  if (/permission denied|42501/i.test(m)) return 'السيرفر رفض العملية (صلاحيات) — محتاجة تتفعّل من عندي.';
+  if (/failed to fetch|networkerror|load failed|network/i.test(m)) return 'مفيش اتصال بالسيرفر — اتأكد من النت وجرّب تاني.';
+  if (/57014|timeout|timed out/i.test(m)) return 'السيرفر اتأخر في الرد — جرّب تاني بعد شوية.';
+  if (/schema cache|does not exist|404|function/i.test(m)) return 'العملية دي محتاجة تحديث على سيرفر العميل — مش جاهزة دلوقتي.';
+  return 'مامشيت. جرّب تاني، ولو كرر ابعتلي.';
+}
+
 function licErrMsg(e) {
   const m = String((e && e.message) || e || '');
   if (/bad_key|auth|token|مفتاح/i.test(m)) return 'المفتاح مش مقبول على سيرفر العميل — اربط مفتاح التحكم تاني من قسم «الأجهزة والترخيص».';
   if (/past_date/i.test(m)) return 'التاريخ فات — لازم تختار تاريخ في المستقبل.';
   if (/bad_expires/i.test(m)) return 'تاريخ الانتهاء مش مفهوم — اختار تاريخ صح.';
   if (/not_admin/i.test(m)) return 'المفتاح مش مقبول كصلاحية إدارة على سيرفر العميل.';
-  return m;
+  return safeErr(e);
 }
 
 const ISSUE_ERRS = {
@@ -1562,7 +1717,7 @@ async function loadDevices(box, appId, cid, flash) {
       msg.innerHTML = ok ? '<div class="pill t-ok">الكود صح والجهاز اتفعّل</div>' : `<div class="err">الكود مش مقبول${root3.revoked === true ? ' — الجهاز ملغي من الإدارة' : ''}</div>`;
       if (ok) { setOwnDev(cid, dev); await loadDevices(box, appId, cid, 'الجهاز اتفعّل بالكود'); }
     } catch (e) {
-      msg.innerHTML = `<div class="err">التحقق مامشيش: ${esc(e.message)}</div>`;
+      msg.innerHTML = `<div class="err">التحقق مامشيش: ${esc(safeErr(e))}</div>`;
     } finally {
       vBtn.disabled = false; vBtn.textContent = 'تفعيل';
     }
@@ -1577,7 +1732,7 @@ async function loadDevices(box, appId, cid, flash) {
       await clientRpc(c, 'app_client_limit_set', { p_app: actApp, p_key: c.control_key, p_limit: val });
       await loadDevices(box, appId, cid, 'اتحفظ الحد الجديد');
     } catch (e) {
-      msg.innerHTML = `<div class="err">الحفظ مامشيش: ${esc(/bad_key/i.test(e.message) ? 'المفتاح مش مقبول' : e.message)}</div>`;
+      msg.innerHTML = `<div class="err">الحفظ مامشيش: ${esc(safeErr(e))}</div>`;
       save.disabled = false; save.textContent = 'حفظ';
     }
   };
@@ -1643,7 +1798,7 @@ async function loadDevices(box, appId, cid, flash) {
         await clientRpc(c, 'app_client_revoke', { p_app: appKey, p_key: c.control_key, p_device: dev, p_revoke: revoke });
         await loadDevices(box, appId, cid, revoke ? 'اتلغى الجهاز' : 'الجهاز رجع مفعّل');
       } catch (e) {
-        msg.innerHTML = `<div class="err">${revoke ? 'الإلغاء' : 'الإرجاع'} مامشيش: ${esc(/bad_key/i.test(e.message) ? 'المفتاح مش مقبول' : e.message)}</div>`;
+        msg.innerHTML = `<div class="err">${revoke ? 'الإلغاء' : 'الإرجاع'} مامشيش: ${esc(safeErr(e))}</div>`;
         b.disabled = false; b.textContent = revoke ? 'إلغاء' : 'إرجاع';
       }
     };
@@ -1663,7 +1818,7 @@ async function loadDevices(box, appId, cid, flash) {
         await clientRpc(c, 'app_client_device_delete', { p_app: actApp, p_key: c.control_key, p_device: dev });
         await loadDevices(box, appId, cid, 'اتمسح الجهاز');
       } catch (e) {
-        msg.innerHTML = `<div class="err">المسح مامشيش: ${esc(/schema cache|function|404/i.test(String(e.message)) ? 'مسح الجهاز محتاج تحديث سيرفر العميل — استخدم «إلغاء الجهاز» دلوقتي' : e.message)}</div>`;
+        msg.innerHTML = `<div class="err">المسح مامشيش: ${esc(safeErr(e))}</div>`;
         b.disabled = false; b.textContent = 'امسح'; b.removeAttribute('data-armed');
       }
     };
@@ -1679,11 +1834,21 @@ function viewClientSection(appId, cid, sec) {
   if (sec === 'link') {
     const cm = MAN.byClient[cid] || {};
     // اللينك الكامل اللي في الداتابيز يظهر زي ما هو، والمانيفست بديل بس لو القيمة ناقصة
-    const mh = fullLink(c.android_href) || manHref(cm.man, c.android_href);
+    const mh = fullLink(c.android_short) || fullLink(c.android_href) || manHref(cm.man, c.android_href);
     const wh = fullLink(c.web_href) || String(c.web_href || '');
+    const manN = (manNames(c) || [])[0] || '';
+    const manUrl = distUrl(c.server_url, manN);
+    const supRef = (String(c.server_url || '').match(/^https:\/\/([a-z0-9]{15,})\.supabase\.co/i) || [])[1] || '';
+    const mail = String(c.email || '').trim();
     const rows = [];
-    if (mh) rows.push(linkRow('لينك الموبايل — ابعته للعميل', 'تسطيب التطبيق على الموبايل', mh));
-    rows.push(linkRow('لينك الكمبيوتر — افتح من أي جهاز', 'يفتح من المتصفح على أي جهاز', wh));
+    rows.push(linkRow('لينك الموبايل — ابعته للعميل', 'تسطيب التطبيق على الموبايل', mh));
+    rows.push(linkRow('لينك الكمبيوتر — افتح من أي جهاز', 'نسخة تفتح من المتصفح على أي جهاز', wh));
+    rows.push(linkRow('ملف الإصدار اللي الصفحة بتقرا منه', 'ملف JSON بيتقرا تلقائي عشان يعرف آخر نسخة', manUrl));
+    rows.push(linkRow('إيميل الجيميل', 'إيميل المشروع', mail ? 'mailto:' + mail : '', mail));
+    // سيرفر عايدة مستني تحديد السيرفر الصح، فمش بنحط لينك تحتها دلوقتي
+    rows.push(linkRow('السيرفر', 'سيرفر البيانات اللي البرنامج بيشتغل عليه', c.id === 'aida' ? '' : fullLink(c.server_url)));
+    rows.push(linkRow('مجلد الدرايف', 'نسخة احتياطية للمشروع على الدرايف', fullLink(c.drive_url)));
+    if (supRef) rows.push(linkRow('لوحة سوبابيز', 'لوحة تحكم سيرفر المشروع — بتفتح بحسابك', 'https://supabase.com/dashboard/project/' + supRef));
     return `${head}<div class="kv">${rows.join('')}</div>`;
   }
 
@@ -1773,7 +1938,7 @@ function viewProjects() {
   <div class="grid">
     ${D.projects.map((p) => `<a class="card" href="#/projects/${encodeURIComponent(p.id)}">
       <span class="ic">${esc(p.icon || '📁')}</span>
-      <span class="card-tx"><b>${esc(p.short || p.name)}</b><small>${esc(p.summary || '')}</small></span>
+      <span class="card-tx"><b>${esc(p.short || p.name)}</b>${projVerLine(p) ? `<small>${projVerLine(p)}</small>` : ''}<small>${esc(p.summary || '')}</small></span>
       <span class="chev">›</span></a>`).join('')}
   </div>`;
 }
@@ -1814,15 +1979,31 @@ function renderBlock(b) {
   return '';
 }
 
+// كل بلوك في المشروع بيبقى فولد مقفول: العنوان والعدد على الصف، والمحتوى جواه
+function projBlock(b) {
+  if (!b || !b.kind) return '';
+  const meta = {
+    rows: ['📋', (b.items || []).length, 'بند'],
+    links: ['🔗', (b.links || []).length, 'لينك'],
+    texts: ['📝', (b.texts || []).length, 'نص'],
+    clients: ['🏢', (b.items || []).length, 'عميل'],
+    videos: ['🎬', (b.videos || []).length, 'فيديو'],
+  }[b.kind];
+  if (!meta || !meta[1]) return renderBlock(b);
+  const sub = `${ar(meta[1])} ${meta[2]} — افتح تشوفهم`;
+  return `<details class="pblock"><summary class="folder foldrow"><span class="ic">${meta[0]}</span><span class="folder-tx"><b>${esc(b.heading || '')}</b><small>${esc(sub)}</small></span><span class="chev">›</span></summary><div class="pbody">${renderBlock(b)}</div></details>`;
+}
+
 function viewProject(id) {
   const p = D.projects.find((x) => x.id === id);
   if (!p) return `<div class="empty">المشروع مش موجود</div>${backBtn('#/projects')}`;
   const blocks = (p.body && p.body.blocks) || [];
+  const ver = projVerLine(p);
   return `${backBtn('#/projects', 'المشاريع')}
   <h1>${esc(p.icon || '')} ${esc(p.title || p.name)}</h1>
-  ${p.badge ? `<p class="sub">${esc(p.badge)}</p>` : ''}
   ${p.summary ? `<div class="hero"><span class="ic">📌</span><div><p>${esc(p.summary)}</p></div></div>` : ''}
-  ${blocks.map(renderBlock).join('')}`;
+  ${blocks.map(projBlock).join('')}
+  ${ver ? `<div class="folder foldrow"><span class="ic">🏷️</span><span class="folder-tx"><b>الإصدار الحالي</b><small>${esc(String(ver).replace(/^الإصدار الحالي:?\s*/, ''))}</small></span></div>` : (p.badge ? `<div class="folder foldrow"><span class="ic">🏷️</span><span class="folder-tx"><b>الإصدار الحالي</b><small>${esc(p.badge)}</small></span></div>` : '')}`;
 }
 
 /* ============ كلمات السر ============ */
@@ -1909,7 +2090,7 @@ function bindChangePassword() {
       reset('تم');
       setTimeout(() => { go('#/'); }, 2200);
     } catch (e) {
-      say(`<div class="err">حصلت مشكلة في الاتصال: ${esc(String((e && e.message) || e))}</div>`);
+      say(`<div class="err">مفيش اتصال بالسيرفر — اتأكد من النت وجرّب تاني.</div>`);
       reset();
     }
   };
@@ -1955,7 +2136,7 @@ async function boot() {
   if (IS_RECOVERY && session) { renderSetPassword(); return; }
   if (session) {
     try { await loadAll(); } catch (e) {
-      $root().innerHTML = `<div class="login"><div class="err">مش قادر أقرا البيانات: ${esc(e.message)}</div></div>`;
+      $root().innerHTML = `<div class="login"><div class="err">مش قادر أقرا البيانات — جرّب تحديث الصفحة، ولو كرر ابعتلي.</div></div>`;
       return;
     }
     loadServer();
