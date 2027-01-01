@@ -27,8 +27,8 @@ const latVer = (v) => String(v == null ? '' : v).replace(/[٠-٩]+(?:[٫.][٠-٩
   (m) => m.replace(/٫/g, '.').replace(/[٠-٩]/g, (c) => String(AR.indexOf(c))));
 const MONTHS = ['يناير', 'فبراير', 'مارس', 'أبريل', 'مايو', 'يونيو', 'يوليو', 'أغسطس', 'سبتمبر', 'أكتوبر', 'نوفمبر', 'ديسمبر'];
 // وقت النشر: بيتكتب وقت الرفع على GitHub Pages، مش وقت فتح الصفحة.
-const BUILD_STAMP = '٢٢ ديسمبر، ٤:٢٥ م';
-const BUILD_STAMP_LONG = 'آخر تحديث للصفحة الساعة ٤ و٢٥ دقيقة مساءً (٢٢ ديسمبر)';
+const BUILD_STAMP = '٢ يناير، ١٢:٥٥ ص';
+const BUILD_STAMP_LONG = 'آخر تحديث للصفحة الساعة ١٢ و٥٥ دقيقة صباحًا (٢ يناير)';
 
 function stampNow() {
   return BUILD_STAMP_LONG;
@@ -281,7 +281,7 @@ function isThisDevice(ua, seen) {
 }
 
 /* ============ الحالة ============ */
-const HUB_VER = 'V.151';
+const HUB_VER = 'V.154';
 
 const D = {
   programs: [], files: [], history: [], clients: [], secrets: [],
@@ -512,6 +512,20 @@ async function loadAll() {
   try { if (session) { render(); } } catch (e) {}
   await Promise.all([loadManifests(), loadAppup(), loadProjectVersions()]);
   await loadFileManifests();
+  /* المانيفستات ساعات بتفشل في أول تحميل (النت مشغول بجداول سوبابيز اللي بتيجي مع بعضها)،
+     فالكارت يفضل على رقم الصف القديم لحد ما حد يدوس «تحديث». بنعيد المحاولة ٣ مرات
+     من غير ما نمسح اللي اتقرا، وبعد كل محاولة بنعيد الرسم — فأي رقم ناقص يلحق نفسه. */
+  (function retryManifests(n) {
+    const want = (D.files || []).filter(function (f) { return !!fileManUrl2(f); }).length;
+    const got = Object.keys(MANV.rows).length;
+    if (!(D.files || []).length || got >= want || n >= 3) return;
+    setTimeout(function () {
+      loadFileManifests(true).then(function () {
+        try { render(); } catch (e) {}
+        retryManifests(n + 1);
+      });
+    }, 1200 * (n + 1));
+  })(0);
   LOADED = true;
   LOADING = false;
 }
@@ -1456,8 +1470,8 @@ function fileManUrl2(f) {
   return name ? 'https://mr-desktop.pages.dev/manifests/' + name + '.json' : '';
 }
 
-async function loadFileManifests() {
-  MANV.rows = {};
+async function loadFileManifests(keep) {
+  if (!keep) MANV.rows = {};
   const rows = (D.files || []).filter((f) => f && f.href && f.id);
   await Promise.all(rows.map(async (f) => {
     const u = fileManUrl2(f);
