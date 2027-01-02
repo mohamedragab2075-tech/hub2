@@ -27,8 +27,8 @@ const latVer = (v) => String(v == null ? '' : v).replace(/[٠-٩]+(?:[٫.][٠-٩
   (m) => m.replace(/٫/g, '.').replace(/[٠-٩]/g, (c) => String(AR.indexOf(c))));
 const MONTHS = ['يناير', 'فبراير', 'مارس', 'أبريل', 'مايو', 'يونيو', 'يوليو', 'أغسطس', 'سبتمبر', 'أكتوبر', 'نوفمبر', 'ديسمبر'];
 // وقت النشر: بيتكتب وقت الرفع على GitHub Pages، مش وقت فتح الصفحة.
-const BUILD_STAMP = '٢ يناير، ١٢:٥٥ ص';
-const BUILD_STAMP_LONG = 'آخر تحديث للصفحة الساعة ١٢ و٥٥ دقيقة صباحًا (٢ يناير)';
+const BUILD_STAMP = '٢ يناير، ٢:٢٠ ص';
+const BUILD_STAMP_LONG = 'آخر تحديث للصفحة الساعة ٢ و٢٠ دقيقة صباحًا (٢ يناير)';
 
 function stampNow() {
   return BUILD_STAMP_LONG;
@@ -281,7 +281,7 @@ function isThisDevice(ua, seen) {
 }
 
 /* ============ الحالة ============ */
-const HUB_VER = 'V.154';
+const HUB_VER = 'V.160';
 
 const D = {
   programs: [], files: [], history: [], clients: [], secrets: [],
@@ -512,19 +512,24 @@ async function loadAll() {
   try { if (session) { render(); } } catch (e) {}
   await Promise.all([loadManifests(), loadAppup(), loadProjectVersions()]);
   await loadFileManifests();
-  /* المانيفستات ساعات بتفشل في أول تحميل (النت مشغول بجداول سوبابيز اللي بتيجي مع بعضها)،
-     فالكارت يفضل على رقم الصف القديم لحد ما حد يدوس «تحديث». بنعيد المحاولة ٣ مرات
-     من غير ما نمسح اللي اتقرا، وبعد كل محاولة بنعيد الرسم — فأي رقم ناقص يلحق نفسه. */
-  (function retryManifests(n) {
-    const want = (D.files || []).filter(function (f) { return !!fileManUrl2(f); }).length;
-    const got = Object.keys(MANV.rows).length;
-    if (!(D.files || []).length || got >= want || n >= 3) return;
+  await loadPageVers();
+  try { render(); } catch (e) {}
+  /* أرقام الملفات بتيجي من الشبكة بعد الرسم، وساعات أول جولة بتسبق وصول صفوف الملفات
+     أو بترجع فاضية — فبنعيد ٤ مرات على مهل، وبعد كل محاولة بنعيد الرسم. */
+  (function retryVer(n) {
+    const want = (D.files || []).filter(function (f) { return !!fileManUrl2(f) || !!pageVerUrl(f); }).length;
+    const got = Object.keys(MANV.rows).length + Object.keys(PAGEV.rows).length;
+    if (n >= 4 || (want && got >= want)) return;
+    const gap = [1500, 4000, 9000, 16000][n] || 16000;
     setTimeout(function () {
-      loadFileManifests(true).then(function () {
+      /* المحاولة الأخيرة بتعيد تحميل البيانات كلها (نفس اللي بيعمله زر «تحديث») —
+         لأن ده المسار اللي ثبت إنه بيرجّع الأرقام دايمًا. */
+      const first = n >= 2 ? loadAll().catch(function () {}) : Promise.resolve();
+      first.then(function () { return Promise.all([loadFileManifests(true), loadPageVers()]); }).then(function () {
         try { render(); } catch (e) {}
-        retryManifests(n + 1);
+        retryVer(n + 1);
       });
-    }, 1200 * (n + 1));
+    }, gap);
   })(0);
   LOADED = true;
   LOADING = false;
@@ -1233,7 +1238,7 @@ const APPUPM_KEY = 'sb_publishable_7FJ4-2DP8PExzT7Ak0tGdg_prLW1yUF';
    فبيفضل زي الأول (من صف الملف). لو appup مش مقروء، بنرجع لسلوك المانيفست/الصف. */
 const APPUP_ROWS = {
   attend: { palm: { and: 'attendance-palm-city', desk: 'attendance-palm-city-desk' }, own: { and: 'attendance', desk: 'attendance-desk' } },
-  'attend-palm': { palm: { and: 'attendance-palm-city', desk: 'attendance-palm-city-desk' } },
+  'attend-palm': { palm: { and: 'attendance-palm-city', desk: 'attendance-palm-city-desk', iphone: 'attendance-palm-city-iphone' } },
   stock: { palm: { and: 'stock-bundle', desk: 'stock-bundle-desk' }, own: { and: 'stock-bundle', desk: 'stock-bundle-desk' } },
   loads: { own: { and: 'cable', desk: 'cable-desk' } },
   panel: { own: { and: 'panel', desk: 'panel-desk' } },
@@ -1300,8 +1305,9 @@ const APPUP_HOST = 'hncgurjzsdaeobtdhoqg.supabase.co';
 function appupFor(f) {
   if (!f) return null;
   const plat = /أندرويد|جوال|موبايل/.test(String(f.platform || '')) ? 'and'
-    : /ويندوز|كمبيوتر|متصفح|ويب/.test(String(f.platform || '')) ? 'desk' : null;
-  if (!plat) return null; /* آيفون: مالوش صف في appup */
+    : /ويندوز|كمبيوتر|متصفح|ويب/.test(String(f.platform || '')) ? 'desk'
+    : /آيفون|ايفون|iPhone|iOS/i.test(String(f.platform || '')) ? 'iphone' : null;
+  if (!plat) return null; /* المنصات اللي مالهاش صف في appup بتفضل على المانيفست/الصف */
   const map = APPUP_ROWS[f.program_id];
   if (!map) return null;
   const href = String(f.href || f.short_href || '').toLowerCase();
@@ -1350,6 +1356,16 @@ function fileVerInfo(f) {
       ver = fv;
       unsure = '';
       if (fm.versionCode != null && String(fm.versionCode) !== '') code = String(fm.versionCode);
+    }
+  }
+  /* رقم الصفحة نفسها آخر كلمة — لأنها الملف اللي اللينك بيفتحه، والمانيفست ممكن يتأخر */
+  const pv = (f && PAGEV.rows && PAGEV.rows[f.id]) || null;
+  if (pv && pv.versionName) {
+    const pvv = latVer(String(pv.versionName).split('-')[0].trim());
+    if (pvv) {
+      ver = pvv;
+      unsure = '';
+      if (pv.versionCode != null && String(pv.versionCode) !== '') code = String(pv.versionCode);
     }
   }
   return { ver, code, unsure, man: m };
@@ -1470,8 +1486,65 @@ function fileManUrl2(f) {
   return name ? 'https://mr-desktop.pages.dev/manifests/' + name + '.json' : '';
 }
 
+/* صفحات ويب معروفة إن رقمها بيتكتب جوه الصفحة (APP_VER/APP_VC) ومفيش لها مانيفست محدّث */
+const PAGE_VER = {
+  'https://palmcity-attendance-iphone.pages.dev/': 1,
+  'https://palmcity-attendance-live.pages.dev/': 1,
+};
+const TINY_PAGE = {
+  'https://tinyurl.com/palmattendiphone': 'https://palmcity-attendance-iphone.pages.dev/',
+  'https://tinyurl.com/palmcitydesk-app': 'https://palmcity-attendance-live.pages.dev/',
+};
+function pageVerUrl(f) {
+  const h = String((f && f.href) || '').split('?')[0];
+  const sh = String((f && f.short_href) || '').split('?')[0];
+  const cand = TINY_PAGE[h] || TINY_PAGE[sh] || h;
+  return PAGE_VER[cand] ? cand : '';
+}
+/* بنقرا أول جزء من الصفحة وبنقطع — APP_VER/APP_VC في أول كيلوبايت من الملف */
+async function pageAppVer(url) {
+  const ctl = new AbortController();
+  const t = setTimeout(function () { try { ctl.abort(); } catch (e) {} }, 7000);
+  try {
+    const r = await fetch(url + (url.indexOf('?') < 0 ? '?' : '&') + 'cb=' + Date.now(), { cache: 'no-store', signal: ctl.signal });
+    if (!r || !r.ok || !r.body || !r.body.getReader) return null;
+    const rd = r.body.getReader();
+    const dec = new TextDecoder('utf-8');
+    let buf = '';
+    let chunks = 0;
+    while (chunks < 4) {
+      const step = await rd.read();
+      if (step.done) break;
+      chunks++;
+      buf += dec.decode(step.value, { stream: true });
+      const m = buf.match(/APP_VER\s*=\s*["']([^"']+)["']/);
+      if (m) {
+        const c = buf.match(/APP_VC\s*=\s*["']?([0-9]+)/);
+        try { rd.cancel(); } catch (e) {}
+        return { versionName: String(m[1]).trim(), versionCode: c ? String(c[1]) : null };
+      }
+      if (buf.length > 400000) break;
+    }
+    try { rd.cancel(); } catch (e) {}
+    return null;
+  } catch (e) {
+    return null;
+  } finally {
+    clearTimeout(t);
+  }
+}
+/* رقم الصفحة نفسها بيكسب على أي مانيفست — ده الملف اللي اللينك بيفتحه فعلاً */
+const PAGEV = { rows: {} };
+async function loadPageVers() {
+  const rows = (D.files || []).filter(function (f) { return f && f.id && pageVerUrl(f); });
+  await Promise.all(rows.map(async function (f) {
+    const got = await pageAppVer(pageVerUrl(f));
+    if (got && got.versionName) PAGEV.rows[f.id] = got;
+  }));
+}
+
 async function loadFileManifests(keep) {
-  if (!keep) MANV.rows = {};
+  const got = {};
   const rows = (D.files || []).filter((f) => f && f.href && f.id);
   await Promise.all(rows.map(async (f) => {
     const u = fileManUrl2(f);
@@ -1483,9 +1556,12 @@ async function loadFileManifests(keep) {
       const v = String((j && (j.versionName || j.ver)) || '').trim();
       if (!v) return;
       const vc = (j && j.versionCode != null) ? j.versionCode : ((j && j.apkvc != null) ? j.apkvc : null);
-      MANV.rows[f.id] = { versionName: v, versionCode: vc };
+      got[f.id] = { versionName: v, versionCode: vc };
     } catch (e) { /* المانيفست مش متاح — بنكمل بالصف */ }
   }));
+  /* ممنوع نمسح اللي اتقرا لو الجولة دي رجعت فاضية (الصفحة بتستدعي التحميل أكتر من مرة) */
+  if (!keep && Object.keys(got).length) MANV.rows = {};
+  Object.assign(MANV.rows, got);
 }
 
 async function loadProjectVersions() {
@@ -3300,7 +3376,7 @@ async function boot() {
 }
 
 /* ============ توليد اللقطة: بيتنادى من صفحة الهب نفسها (window.__hubSnap()) ============ */
-window.__hubDebug = () => ({ snap: SNAPMODE, loaded: LOADED, loading: LOADING, programs: D.programs.length, clients: D.clients.length, files: D.files.length, secrets: D.secrets.length, manv: Object.keys(MANV.rows).length, clientIds: D.clients.map((c) => c.id) });
+window.__hubDebug = () => ({ snap: SNAPMODE, loaded: LOADED, loading: LOADING, programs: D.programs.length, clients: D.clients.length, files: D.files.length, secrets: D.secrets.length, manv: Object.keys(MANV.rows).length, pagev: Object.keys(PAGEV.rows).length, clientIds: D.clients.map((c) => c.id) });
 
 window.__hubSnap = () => ({
   built_at: new Date().toISOString(),
